@@ -1,0 +1,14 @@
+{
+  "ModName": "Pal Craft Planner | 제작 플래너",
+  "PackageName": "PalCraftPlanner",
+  "Thumbnail": "thumbnail.png",
+  "Version": "0.1.0",
+  "DebugMode": false,
+  "MinRevision": 0,
+  "Author": "sisayousm-beep",
+  "Dependencies": ["UE4SSExperimentalPW"],
+  "Tags": ["UE4SS", "Utilities", "User Interface"],
+  "InstallRule": [
+    { "Type": "Lua", "Targets": ["./Scripts"] }
+  ]
+}
