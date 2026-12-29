@@ -7,14 +7,21 @@ local data
 local state = { group=1, item=1, qty=1, tree=false }
 
 local function handle(action)
+    local owner
     if action == "toggle" then
-        if data then
-            data = nil
+        data = nil
+        if Panel.isOpen() then
             Panel.close()
             return
         end
+        owner = Panel.player()
+        if not owner then
+            print("[PalCraftPlanner] F6 ignored: enter a world and wait for the player to spawn.\n")
+            return
+        end
         data = Live.read()
-    elseif not data then
+    elseif not data or not Panel.isOpen() then
+        data = nil
         return
     elseif action == "group" then
         state.group, state.item = state.group % #data.groups + 1, 1
@@ -27,7 +34,7 @@ local function handle(action)
         state.qty = math.max(1, math.min(Plan.limit, state.qty + action))
     end
     local page = View.render(data, state)
-    local shown, message = pcall(Panel.show, page)
+    local shown, message = pcall(Panel.show, page, owner)
     if not shown then
         print("[PalCraftPlanner] " .. page.title .. "  " .. page.note .. "\n" .. page.body .. "\n")
         error(message)
@@ -57,4 +64,4 @@ bind(0xBD, -1)
 bind(0xBB, 1)
 bind(0x21, 10)
 bind(0x22, -10)
-print("[PalCraftPlanner] 0.1.0 loaded. F6: open / close\n")
+print("[PalCraftPlanner] 0.1.1 loaded. F6: open / close in world\n")
