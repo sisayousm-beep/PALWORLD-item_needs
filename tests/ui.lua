@@ -11,8 +11,13 @@ local function player(class,localUser,spawn)
         bShowMouseCursor=false,K2_GetPawn=function() if spawn then return {IsValid=valid} end end}
 end
 local look,input=0,"game"
+local guards,escapeDown,menus={},false,0
 local me=player("BP_PalPlayerController_C",true,true)
 function me:SetIgnoreLookInput(active) look=look+(active and 1 or -1) end
+function me:IsInputKeyDown(key)
+    assert(key.KeyName:ToString()=="Escape")
+    return escapeDown
+end
 function FindAllOf(kind)
     assert(kind=="BP_PalPlayerController_C")
     return controllers
@@ -24,6 +29,13 @@ end
 local iconsEnabled,requests=false,0
 local pointer,checked,viewports=nil,0,0
 function StaticFindObject(path)
+    if path=="/Script/Pal.Default__PalUIUtility" then
+        return {IsValid=valid,SetEnableCommonUIInput=function(_,p,flag,enabled)
+            local name=flag:ToString()
+            assert(p==me and name=="PalCraftPlanner")
+            if enabled then guards[name]=nil else guards[name]=true end
+        end}
+    end
     if pointer and path:find("WidgetLayoutLibrary") then
         return {IsValid=valid,GetViewportSize=function() return {X=2400,Y=1350} end,
             GetViewportScale=function() return 1.25 end,
@@ -83,6 +95,10 @@ store.save=function(slot,g,r) files[slot]=store.encode(g,r) return true end
 store.load=function(data,slot) if files[slot] then return store.decode(data,files[slot]) end return nil,"빈 슬롯" end
 require("main")
 local function press(key,count) for _=1,count or 1 do binds[key]() end end
+-- Model CommonUI receiving the same event either before or after UE4SS.
+local function dispatchEscape()
+    if not next(guards) then menus=menus+1 end
+end
 local function has(text)
     for _,o in ipairs(objects) do if o.text and o.text:find(text,1,true) then return end end
     error("missing text "..text)
@@ -163,22 +179,35 @@ press(0x24)
 assert(attached.visibility==3 and not me.bShowMouseCursor and input=="game" and look==0)
 local hud=attached
 press(0x1B)
-assert(attached==hud and input=="game" and look==0)
+assert(attached==hud and input=="game" and look==0 and not next(guards))
 stock={BowGun=3,Musket=3}
 for _=1,60 do poll() end
 has("목표 달성")
 press(6)
 assert(me.bShowMouseCursor)
 typeIn("이름","쇠뇌")
+escapeDown=true
+dispatchEscape()
 press(0x1B)
-assert(not attached and not me.bShowMouseCursor and input=="game" and look==0)
+dispatchEscape()
+assert(attached and attached.visibility==1 and guards.PalCraftPlanner and menus==0)
+for _=1,6 do poll() end
 press(0x1B)
-assert(not attached and look==0)
+assert(input=="ui" and look==1)
+escapeDown=false
+poll()
+dispatchEscape()
+assert(menus==0)
+poll() poll()
+assert(not attached and not me.bShowMouseCursor and input=="game" and look==0 and not next(guards))
+press(0x1B)
+dispatchEscape()
+assert(not attached and look==0 and menus==1)
 press(0x23)
 has("핸드건 탄약   × 40")
 attached=nil
 press(8)
-assert(not attached and not me.bShowMouseCursor)
+assert(not attached and not me.bShowMouseCursor and not next(guards))
 press(6)
 assert(attached)
 has("목표 1 / 1")
@@ -189,8 +218,16 @@ print=function(msg) messages[#messages+1]=msg end
 press(6) print=original
 assert(not attached and table.concat(messages):find("UserWidget did not enter viewport",1,true))
 reject=false me.bShowMouseCursor=true
-press(6) assert(attached) press(0x1B)
-assert(not attached and me.bShowMouseCursor and look==0)
+guards.OtherMenu=true
+press(6) assert(attached and guards.PalCraftPlanner) press(0x1B)
+poll() poll() poll()
+assert(not attached and me.bShowMouseCursor and look==0 and guards.OtherMenu and not guards.PalCraftPlanner)
+guards.OtherMenu=nil
+escapeDown=true
+press(6) press(0x1B)
+for _=1,40 do poll() end
+assert(not attached and not next(guards) and look==0)
+escapeDown=false
 -- Scaled window. An idle cursor between buttons must not poll the entire menu.
 me.bShowMouseCursor=false
 pointer={X=425,Y=225}
@@ -211,5 +248,5 @@ stock.Wood=12
 for _=1,120 do poll() end
 assert(solves>0)
 press(6)
-assert(look==0 and input=="game" and not me.bShowMouseCursor)
-print("PASS: Esc close, input, search, HUD, restoration, bench, cursor and mount recovery")
+assert(look==0 and input=="game" and not me.bShowMouseCursor and not next(guards))
+print("PASS: single Esc dispatch, key release, other guards, input, search, HUD, restoration, bench, cursor and mount recovery")

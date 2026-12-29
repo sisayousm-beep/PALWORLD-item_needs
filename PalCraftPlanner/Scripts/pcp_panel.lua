@@ -455,10 +455,21 @@ local function update(s,tick)
 end
 
 
+-- Palworld's CommonUI shortcut routing is separate from UMG's UI-only mode.
+-- Release only this mod's named flag, never reset another menu's input guards.
+local function setMenuInput(enabled)
+    local lib=StaticFindObject("/Script/Pal.Default__PalUIUtility")
+    assert(valid(lib),"PalUIUtility unavailable")
+    lib:SetEnableCommonUIInput(ui.player,FName("PalCraftPlanner"),enabled)
+end
+
 local function acquireInput()
     local p=ui.player
     -- Ignore counters stack. Add exactly one lock of our own and balance it on close.
     ui.look=pcall(function() p:SetIgnoreLookInput(true) end)
+    local ok,err=pcall(setMenuInput,false)
+    ui.menuGuard=ok
+    if not ok then print("[PalCraftPlanner] Menu input guard unavailable: "..tostring(err).."\n") end
     if ui.hadCursor then return end
     ui.cursor=true
     p.bShowMouseCursor=true
@@ -484,9 +495,29 @@ local function releaseInput()
     end
 end
 
+function Panel.beginEscape()
+    ui.host:SetVisibility(1)
+    ui.escapeTicks,ui.upTicks=0,0
+end
+
+-- Wait through the dispatching frame, including when UI-only input hides
+-- the key from PlayerInput. A stale key after focus loss must not trap input.
+function Panel.escapeFinished()
+    ui.escapeTicks=ui.escapeTicks+1
+    local ok,down=pcall(function()
+        return ui.player:IsInputKeyDown({KeyName=FName("Escape")})
+    end)
+    ui.upTicks=ok and down and 0 or ui.upTicks+1
+    return ui.upTicks>=3 or ui.escapeTicks>=40
+end
+
 function Panel.close()
     if not ui then return end
     if not ui.hud then pcall(releaseInput) end
+    if ui.menuGuard and valid(ui.player) then
+        local ok,err=pcall(setMenuInput,true)
+        if not ok then print("[PalCraftPlanner] Menu input restore failed: "..tostring(err).."\n") end
+    end
     local host=ui.host
     ui=nil
     if valid(host) and host:IsInViewport() then host:RemoveFromParent() end

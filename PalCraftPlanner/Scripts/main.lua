@@ -38,7 +38,13 @@ local function handle(action,value)
         elseif action=="toggle" or action=="bench" then open(action) end
         return
     end
-    if action=="toggle" or action=="close" then shutdown() return end
+    if mode=="closing" then return end
+    if action=="close" then
+        mode="closing"
+        Panel.beginEscape()
+        return
+    end
+    if action=="toggle" then shutdown() return end
     if action=="pin" then
         if session.plan then
             Panel.open(session,player,true)
@@ -72,6 +78,10 @@ end
 local function tick()
     if not mode then return end
     if not Panel.alive() then shutdown() session=nil return end
+    if mode=="closing" then
+        if Panel.escapeFinished() then shutdown() end
+        return
+    end
     if mode=="full" then
         local action,value=Panel.poll(session)
         if action then handle(action,value) return end
@@ -106,4 +116,4 @@ else
         return false
     end)
 end
-log("0.4.1 loaded. F6 planner / Esc close / Home HUD / End workbench")
+log("0.4.2 loaded. F6 planner / Esc close / Home HUD / End workbench")
