@@ -13,9 +13,13 @@ local function copy(t)
     return result
 end
 
-local function tableAt(path)
+local function tableAt(path,load)
     local name = path:match("[^/]+$")
-    local object = StaticFindObject("/Game/Pal/DataTable/" .. path .. "." .. name)
+    local asset="/Game/Pal/DataTable/"..path.."."..name
+    local object=StaticFindObject(asset)
+    if load and not (object and object:IsValid()) and type(LoadAsset)=="function" then
+        object=LoadAsset(asset)
+    end
     if object and object:IsValid() and type(object.FindRow) == "function" then return object end
 end
 
@@ -78,7 +82,7 @@ local function localized(path, prefix)
 end
 
 local function newData()
-    local data = {names=copy(base.names), recipes=copy(base.recipes), groups={}, loaded={}, rows={},
+    local data = {names=copy(base.names), recipes=copy(base.recipes), groups={}, loaded={}, rows={}, icons={},
         source=base.source, station=copy(base.station), gather=copy(base.gather), alternatives={}, all={} }
     for i,g in ipairs(base.groups) do data.groups[i] = {label=g.label,ids=copy(g.ids)} end
     return data
@@ -129,6 +133,10 @@ function Live.read()
             local override=stringOf(row.OverrideName):lower()
             if override~="none" and labels[override] then labels[key:lower()]=labels[override] end
         end
+        if row.IconName then
+            local icon=stringOf(row.IconName)
+            if icon~="" and icon~="None" then data.icons[key]=icon end
+        end
         return true
     end)
     local function add(recipe, id, group, label)
@@ -173,6 +181,24 @@ function Live.read()
     end
     print(string.format("[PalCraftPlanner] %d item rows, %d buildings, %d targets\n",#items,#buildings,#data.all))
     return data
+end
+
+-- Pass the soft reference directly to UMG while the table row is valid.
+function Live.bindIcon(key,building,image)
+    local path=building and "MapObject/Building/DT_BuildObjectIconDataTable" or "Item/DT_ItemIconDataTable"
+    for _,suffix in ipairs({"","_Common"}) do
+        local dt=tableAt(path..suffix,true)
+        if dt then
+            local row=dt:FindRow(key)
+            local ref=row and row[building and "SoftIcon" or "Icon"]
+            if ref then
+                local name=ref:GetObjectID():GetAssetPathName():ToString()
+                if not name or name=="" or name=="None" then return false end
+                image:SetBrushFromSoftTexture(ref,false)
+                return true
+            end
+        end
+    end
 end
 
 function Live.selected(data)

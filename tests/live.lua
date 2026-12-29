@@ -23,7 +23,7 @@ local fixtures={
     DT_ItemNameText_Common={ITEM_NAME_Test={TextData=FName("시험 도구")}},
     DT_MapObjectNameText_Common={MAPOBJECT_NAME_Home={TextData=FName("가상 건물")}}
 }
-fixtures.DT_ItemDataTable_Common={Device={TypeA=3,TypeB=21,Rarity=2}}
+fixtures.DT_ItemDataTable_Common={Device={TypeA=3,TypeB=21,Rarity=2,IconName=FName("Armor_CopperArmor")}}
 local capacity=0
 local lib={IsValid=valid,CountLocalPlayerAndInsideBaseCampItemNum64=function(_,p,uid,id)
     assert(capacity==0 and uid and id:ToString()=="Wood")
@@ -39,6 +39,7 @@ function StaticFindObject(path)
 end
 local d=Live.read()
 assert(d.names.Test=="시험 도구" and d.names["build:Home"]=="가상 건물")
+assert(d.icons.Device=="Armor_CopperArmor")
 assert(d.groups[7].label=="방어구" and d.names.Device=="Device · 희귀")
 assert(d.recipes.Test and d.loaded.MachineParts and not d.loaded.BowGun)
 assert(not d.recipes.Bad and not d.recipes.Cycle)

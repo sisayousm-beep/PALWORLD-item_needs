@@ -36,7 +36,11 @@ function M.new(data)
         combined=goals and next(goals) ~= nil, filter=false, mode=1, slot=1, message="", manual={}, page=1 }
     if not goals and routes ~= T("빈 슬롯", "Empty slot") then s.message=routes end
     M.search(s,"",1)
-    if s.combined then jump(s,Plan.keys(goals)[1]) end
+    s.folded={}
+    if s.combined then
+        s.focus,s.tab=Plan.keys(goals)[1],3
+        jump(s,s.focus)
+    end
     return s
 end
 
@@ -137,13 +141,25 @@ function M.act(s,a,value)
             s.message=T("제작법을 계산할 수 없습니다", "Invalid crafting path")
             return
         end
-        s.combined,s.page=true,1
+        s.combined,s.page,s.focus,s.tab,s.folded=true,1,s.id,3,{}
         s.message=s.data.names[s.id].." × "..s.qty..(old and T(" 수정", " updated") or T(" 등록", " added"))
         save(s)
-    elseif a=="edit" then jump(s,value) s.message=T("수량을 바꾸고 목표 수정을 누르세요", "Change quantity and click Update goal")
+    elseif a=="showTree" and s.goals[value] then
+        s.combined,s.page,s.focus,s.tab,s.folded=true,1,value,3,{}
+        jump(s,value)
+    elseif a=="cycleGoal" and next(s.goals) then
+        local keys=Plan.keys(s.goals)
+        local current=1
+        for i,key in ipairs(keys) do if key==s.focus then current=i end end
+        s.focus,s.page,s.folded=keys[(current-1+value)%#keys+1],1,{}
+        jump(s,s.focus)
+    elseif a=="fold" then s.folded[value]=not s.folded[value] or nil
+    elseif a=="unfold" then s.folded,s.page={},1
+    elseif a=="edit" then jump(s,value) s.focus=value s.message=T("수량을 바꾸고 목표 수정을 누르세요", "Change quantity and click Update goal")
     elseif a=="remove" then
         s.goals[value]=nil
         s.combined=next(s.goals)~=nil
+        if s.focus==value then s.focus=Plan.keys(s.goals)[1] end
         s.message=T("목표에서 제외했습니다", "Goal removed")
         save(s)
     elseif a=="scope" then
@@ -168,8 +184,9 @@ function M.act(s,a,value)
         else
             local goals,routes = Store.load(s.data,s.slot)
             if not goals or not next(goals) then s.message=goals and T("빈 슬롯", "Empty slot") or routes return end
-            s.goals,s.routes,s.combined,s.tab=goals,routes,true,4
-            jump(s,Plan.keys(goals)[1])
+            s.goals,s.routes,s.combined,s.tab=goals,routes,true,3
+            s.focus,s.folded=Plan.keys(goals)[1],{}
+            jump(s,s.focus)
             s.message=T("프리셋 불러오기 완료", "Preset loaded")
             save(s)
         end

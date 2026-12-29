@@ -19,7 +19,13 @@ function FindFirstOf(kind)
     assert(kind=="PalUIProductSettingModel")
     return {IsValid=valid,GetRecipeId=function() return FName("HandgunBullet") end,GetProductNum=function() return 2 end}
 end
+local iconsEnabled,requests=false,0
 function StaticFindObject(path)
+    if iconsEnabled and path:find("DT_ItemIconDataTable_Common") then
+        return {IsValid=valid,FindRow=function(_,id)
+            if id=="BowGun" then return {Icon={GetObjectID=function() return {GetAssetPathName=function() return FName("BowGun") end} end}} end
+        end}
+    end
     if path:find("^/Game/") then reads=reads+1 return end
     if path:find("ItemUtility") then
         return {IsValid=valid,CountLocalPlayerInventoryItemNum64=function(_,owner,id)
@@ -40,7 +46,8 @@ function StaticConstructObject(kind,owner)
     elseif kind.path=="/Script/UMG.WidgetTree" then assert(owner.path=="/Script/UMG.UserWidget")
     else assert(owner.path=="/Script/UMG.WidgetTree") end
     local w={
-        path=kind.path, IsValid=valid, Font={}, SetColorAndOpacity=ignore,
+        path=kind.path, IsValid=valid,
+        SetBrushFromSoftTexture=function(self,ref) self.texture=ref requests=requests+1 end, Font={}, SetColorAndOpacity=ignore,
         SetBrushColor=ignore,SetSize=ignore,SetAnchors=ignore,SetPosition=ignore,SetBackgroundColor=ignore,
         SetContent=function(self,t) self.label=t end,SetHintText=function(self,t) self.hint=t end,
         SetVisibility=function(self,n) self.visibility=n end,
@@ -93,28 +100,49 @@ controllers={player("BP_PalPlayerController_Title_C",true,true),player("BP_PalPl
 press(6)
 assert(not attached and #objects==0 and reads==0)
 controllers[4]=me
+iconsEnabled=true
 press(6)
 assert(attached and reads>0 and me.bShowMouseCursor)
 local first=attached
+assert(requests==3)
+for _=1,60 do poll() end
+assert(requests==3,"icons refreshed without a change")
 press(0xBB,2)
 has("쇠뇌   × 3") has("64")
 press(9)
 has("금속 주괴") has("남는 수량")
 press(9)
 assert(attached==first)
-has("위에서 합산")
+has("공통 부품") has("경로 수량")
+local function toggleRoot()
+    local seen=0
+    for _,o in ipairs(objects) do
+        if o.label and o.label.text=="−" and o.visibility~=1 then
+            seen=seen+1
+            if seen==2 then o.pressed=true poll() o.pressed=false poll() return end
+        end
+    end
+    error("missing tree toggle")
+end
+toggleRoot()
+click("모두 펼치기")
+has("공통 부품")
 press(7) has("돌격 소총") press(8) has("쇠뇌")
 press(5) has("조악한 탄약")
 press(0x21) has("× 11")
 press(0x22,2) press(0xBD) has("× 1")
 typeIn("이름","쇄없음")
 has("검색 결과 없음")
+for _,o in ipairs(objects) do if o.texture then assert(o.visibility==1,"stale icon") end end
 typeIn("이름","쇠뇌") typeIn("수량","3")
-click("목표 등록") has("전체 목표  ·  1종")
-typeIn("이름","musket") click("목표 등록") has("전체 목표  ·  2종")
+click("목표 등록") has("목표 1 / 1")
+typeIn("이름","musket") click("목표 등록") has("목표 2 / 2")
+click("이전 목표") has("목표 1 / 2")
+click("다음 목표") has("머스킷   × 1")
+click("내 목표") click("트리") has("머스킷   × 1")
 click("내 목표") click("제거") has("전체 목표  ·  1종")
 click("저장") click("저장") assert(files[1])
-click("제거") click("불러오기") click("불러오기") has("전체 목표  ·  1종")
+click("제거") click("불러오기") click("불러오기") has("목표 1 / 1")
 click("가방 + 현재 거점") click("가방만") click("총 필요량")
 click("보유량") typeIn("보유량 입력","23") click("입력")
 has("23개로 설정")
@@ -135,7 +163,7 @@ press(8)
 assert(not attached and not me.bShowMouseCursor)
 press(6)
 assert(attached)
-has("전체 목표  ·  1종")
+has("목표 1 / 1")
 press(6)
 reject=true
 local original,messages=print,{}

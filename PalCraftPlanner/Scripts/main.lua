@@ -96,4 +96,4 @@ else
         return false
     end)
 end
-log("0.2.0 loaded. F6 planner / Home HUD / End workbench")
+log("0.3.0 loaded. F6 planner / Home HUD / End workbench")
