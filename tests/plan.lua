@@ -41,5 +41,17 @@ for _, group in ipairs(catalog.groups) do
         end
     end
 end
-assert(count == 24)
-print("PASS: 24 targets x 4 quantities, totals, surplus, shared inputs and errors")
+assert(count == 33)
+local multi = plan.solve(catalog,{BowGun=1,Musket=1},{MachineParts=1,CopperIngot=9,CopperOre=11})
+assert(multi.need.MachineParts==5 and multi.steps.MachineParts.extra==1)
+assert(multi.need.CopperIngot==36 and multi.raw.CopperOre==54 and multi.missing.CopperOre==43)
+assert(multi.need.Wood==80 and multi.need.Fiber==15)
+local ready = plan.solve(catalog,{BowGun=3},{BowGun=1,MachineParts=4,CopperIngot=20,Wood=100,Stone=80})
+assert(not next(ready.missing) and ready.raw.CopperOre==nil and #ready.order==1)
+assert(plan.maximum(catalog,"BowGun",{BowGun=2,CopperIngot=32,Wood=150,Stone=120})==3)
+assert(plan.maximum(catalog,"HandgunBullet",{CopperIngot=2,Gunpowder2=4})==40)
+local mixed = plan.solve(catalog,{["build:Factory_Hard_01"]=1,MachineParts=3},{MachineParts=7})
+assert(mixed.need.MachineParts==13 and mixed.need.CopperIngot==10)
+local processed=plan.solve(catalog,{Processed_Wood=1},{},{Fiber="Fiber"})
+assert(processed.raw.Wood==13 and processed.steps.Fiber.extra==1)
+print("PASS: 33 targets x 4 quantities, shared stock, buildings, routes and maximum")

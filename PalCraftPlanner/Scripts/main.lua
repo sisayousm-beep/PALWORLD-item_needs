@@ -1,67 +1,99 @@
-local Plan = require("pcp_plan")
-local Live = require("pcp_live")
-local View = require("pcp_view")
-local Panel = require("pcp_panel")
+local Live=require("pcp_live")
+local Model=require("pcp_model")
+local Panel=require("pcp_panel")
+local session, player, mode, sessionOwner
+local elapsed, rotation = 0,0
+local function log(message) print("[PalCraftPlanner] "..tostring(message).."\n") end
 
-local data
-local state = { group=1, item=1, qty=1, tree=false }
-
-local function handle(action)
-    local owner
-    if action == "toggle" then
-        data = nil
-        if Panel.isOpen() then
-            Panel.close()
-            return
-        end
-        owner = Panel.player()
-        if not owner then
-            print("[PalCraftPlanner] F6 ignored: enter a world and wait for the player to spawn.\n")
-            return
-        end
-        data = Live.read()
-    elseif not data or not Panel.isOpen() then
-        data = nil
-        return
-    elseif action == "group" then
-        state.group, state.item = state.group % #data.groups + 1, 1
-    elseif action == "prev" or action == "next" then
-        local delta = action == "prev" and -1 or 1
-        state.item = (state.item - 1 + delta) % #data.groups[state.group].ids + 1
-    elseif action == "view" then
-        state.tree = not state.tree
-    else
-        state.qty = math.max(1, math.min(Plan.limit, state.qty + action))
-    end
-    local page = View.render(data, state)
-    local shown, message = pcall(Panel.show, page, owner)
-    if not shown then
-        print("[PalCraftPlanner] " .. page.title .. "  " .. page.note .. "\n" .. page.body .. "\n")
-        error(message)
-    end
+local function shutdown()
+    mode,player=nil,nil
+    pcall(Panel.close)
 end
 
-local function bind(key, action)
-    RegisterKeyBind(key, function()
-        ExecuteInGameThread(function()
-            local ok, err = pcall(handle, action)
-            if not ok then
-                data = nil
-                pcall(Panel.close)
-                print("[PalCraftPlanner] " .. tostring(err) .. "\n")
-            end
-        end)
+local function open(action)
+    local owner=Panel.player()
+    if not owner then log("F6 ignored: enter a world first") return end
+    local address=owner:GetAddress()
+    if not session or sessionOwner~=address then
+        session=Model.new(Live.read())
+        sessionOwner=address
+    end
+    player=owner
+    if action=="bench" then Model.act(session,"bench") end
+    Model.refresh(session,player)
+    Panel.open(session,player,false)
+    mode,elapsed,rotation="full",0,0
+end
+
+local function handle(action,value)
+    if mode and not Panel.alive() then shutdown() session=nil end
+    if not mode then
+        if action=="toggle" or action=="bench" then open(action) end
+        return
+    end
+    if mode=="hud" then
+        if action=="pin" then shutdown()
+        elseif action=="toggle" or action=="bench" then open(action) end
+        return
+    end
+    if action=="toggle" then shutdown() return end
+    if action=="pin" then
+        if session.plan then
+            Panel.open(session,player,true)
+            mode,elapsed,rotation="hud",0,0
+        end
+        return
+    end
+    if action=="view" then action,value="tab",session.tab%6+1 end
+    if action=="clear" then action,value="search","" end
+    Model.act(session,action,value)
+    Model.refresh(session,player)
+    Panel.update(session,rotation)
+end
+
+local function safe(fn,...)
+    local ok,err=pcall(fn,...)
+    if not ok then shutdown() session=nil log(err) end
+end
+
+local keys=require("pcp_keys")
+for _,binding in ipairs(keys) do
+    local code,action,value=binding[1],binding[2],binding[3]
+    RegisterKeyBind(code,function()
+        ExecuteInGameThread(function() safe(handle,action,value) end)
     end)
 end
 
-bind(Key.F6, "toggle")
-bind(Key.F5, "group")
-bind(Key.F7, "prev")
-bind(Key.F8, "next")
-bind(Key.F9, "view")
--- Windows virtual keys: OEM_MINUS, OEM_PLUS, PRIOR, NEXT
-bind(0xBD, -1)
-bind(0xBB, 1)
-bind(0x21, 10)
-bind(0x22, -10)
-print("[PalCraftPlanner] 0.1.1 loaded. F6: open / close in world\n")
+local function tick()
+    if not mode then return end
+    if not Panel.alive() then shutdown() session=nil return end
+    local action,value=Panel.poll(session)
+    if action then handle(action,value) end
+    if not mode then return end
+    elapsed=elapsed+1
+    if elapsed>=60 then
+        elapsed=0
+        if not player:K2_GetPawn():IsValid() then shutdown() session=nil return end
+        rotation=rotation+1
+        Model.refresh(session,player)
+        Panel.update(session,rotation//3)
+    end
+end
+
+if type(LoopInGameThreadWithDelay)=="function" then
+    LoopInGameThreadWithDelay(25,function() if mode then safe(tick) end end)
+else
+    -- Older loaders must never queue multiple polls on a slow game thread.
+    local pending=false
+    LoopAsync(25,function()
+        if mode and not pending then
+            pending=true
+            ExecuteInGameThread(function()
+                pending=false
+                safe(tick)
+            end)
+        end
+        return false
+    end)
+end
+log("0.2.0 loaded. F6 planner / Home HUD / End workbench")

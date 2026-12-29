@@ -1,153 +1,148 @@
--- Run in a fresh Lua 5.4 process from the repository root.
 package.path = "PalCraftPlanner/Scripts/?.lua;" .. package.path
-local binds, labels, attached = {}, {}, nil
-local online, partial = false, false
+local binds,objects,attached,controllers={}, {},nil,{}
+local reads,reject,poll,stock=0,false,nil,{}
 local function valid() return true end
 local function ignore() end
-local function fname(id) return { ToString = function() return id end } end
-local function findRow(_, id)
-    if id ~= "MachineParts" then return end
-    local row = { Product_Id=fname(id), Product_Count=2 }
-    for i = 1, 5 do
-        row["Material" .. i .. "_Id"] = fname("None")
-        row["Material" .. i .. "_Count"] = 0
-    end
-    row.Material1_Id = fname(partial and "UnknownMaterial" or "CopperIngot")
-    row.Material1_Count = 1
-    return row
+function FName(s) return {ToString=function() return s end} end
+function FText(s) return s end
+local function player(class,localUser,spawn)
+    return {IsValid=valid,GetAddress=function() return 42 end,GetClass=function() return {GetFName=function() return FName(class) end} end,
+        IsLocalPlayerController=function() return localUser end,GetPlayerUId=function() return {} end,
+        bShowMouseCursor=false,K2_GetPawn=function() if spawn then return {IsValid=valid} end end}
 end
-
-local function player(class, isLocal, hasPawn)
-    return {
-        IsValid=valid, GetClass=function() return { GetFName=function() return fname(class) end } end,
-        IsLocalPlayerController=function() return isLocal end,
-        K2_GetPawn=function() if hasPawn then return { IsValid=valid } end end,
-    }
-end
-local controller = player("BP_PalPlayerController_C", true, true)
-local controllers = {}
-local constructed, reads, reject = 0, 0, false
+local me=player("BP_PalPlayerController_C",true,true)
 function FindAllOf(kind)
-    assert(kind == "BP_PalPlayerController_C")
+    assert(kind=="BP_PalPlayerController_C")
     return controllers
 end
+function FindFirstOf(kind)
+    assert(kind=="PalUIProductSettingModel")
+    return {IsValid=valid,GetRecipeId=function() return FName("HandgunBullet") end,GetProductNum=function() return 2 end}
+end
 function StaticFindObject(path)
-    if path:find("^/Game/") then
-        reads = reads + 1
-        if online then return { IsValid=valid, FindRow=findRow } end
-        return { IsValid=valid } -- older UE4SS without FindRow
+    if path:find("^/Game/") then reads=reads+1 return end
+    if path:find("ItemUtility") then
+        return {IsValid=valid,CountLocalPlayerInventoryItemNum64=function(_,owner,id)
+            assert(owner==me)
+            return stock[id:ToString()] or 0
+        end,CountLocalPlayerAndInsideBaseCampItemNum64=function(_,owner,uid,id)
+            assert(owner==me and uid)
+            return stock[id:ToString()] or 0
+        end}
     end
-    return { IsValid=valid, path=path }
+    return {IsValid=valid,path=path,SetInputMode_GameAndUIEx=ignore,SetInputMode_GameOnly=ignore}
 end
-function StaticConstructObject(kind, owner)
+function StaticConstructObject(kind,owner)
     assert(owner:IsValid())
-    constructed = constructed + 1
-    if kind.path == "/Script/UMG.UserWidget" then
-        assert(owner == controller)
-    elseif kind.path == "/Script/UMG.WidgetTree" then
-        assert(owner.path == "/Script/UMG.UserWidget")
-    else
-        assert(owner.path == "/Script/UMG.WidgetTree")
-    end
-    local obj = {
-        path=kind.path,
-        IsValid=valid, Font={}, SetPadding=ignore, SetColorAndOpacity=ignore,
-        SetBrushColor=ignore, SetContent=ignore, SetAutoSize=ignore, SetAnchors=ignore,
-        SetAlignment=ignore, SetPosition=ignore,
-        SetVisibility=function(self, v) self.visibility = v end,
-        SetText=function(self, v) self.text = v end,
-        AddChildToVerticalBox=function(self, label)
-            labels[#labels + 1] = label
-            return self
-        end,
+    if kind.path=="/Script/UMG.UserWidget" then
+        assert(owner==me)
+        objects={}
+    elseif kind.path=="/Script/UMG.WidgetTree" then assert(owner.path=="/Script/UMG.UserWidget")
+    else assert(owner.path=="/Script/UMG.WidgetTree") end
+    local w={
+        path=kind.path, IsValid=valid, Font={}, SetColorAndOpacity=ignore,
+        SetBrushColor=ignore,SetSize=ignore,SetAnchors=ignore,SetPosition=ignore,SetBackgroundColor=ignore,
+        SetContent=function(self,t) self.label=t end,SetHintText=function(self,t) self.hint=t end,
+        SetVisibility=function(self,n) self.visibility=n end,
+        SetText=function(self,v) self.text=v end,GetText=function(self) return FName(self.text or "") end,
+        IsPressed=function(self) return self.pressed end,IsHovered=valid,
         AddChildToCanvas=function(self) return self end,
-        AddToViewport=function(self, z)
-            assert(self.path == "/Script/UMG.UserWidget" and self.visibility == 3)
-            assert(self.WidgetTree.RootWidget.path == "/Script/UMG.CanvasPanel")
-            assert(not attached and z == 100 and #labels == 5 and labels[4].text)
-            if not reject then attached = self end
+        AddToViewport=function(self,z)
+            assert(self.path=="/Script/UMG.UserWidget" and (self.visibility==3 or self.visibility==4))
+            assert(self.WidgetTree.RootWidget.path=="/Script/UMG.CanvasPanel" and z==100 and not attached)
+            if not reject then attached=self end
         end,
-        IsInViewport=function(self) return attached == self end,
-        RemoveFromParent=function(self) assert(self == attached) attached = nil end,
+        IsInViewport=function(self) return attached==self end,
+        RemoveFromParent=function(self) assert(attached==self) attached=nil end,
     }
-    if kind.path == "/Script/UMG.CanvasPanel" then labels = {} end
-    return obj
+    objects[#objects+1]=w
+    return w
 end
-function FText(value) return value end
 function ExecuteInGameThread(fn) fn() end
-function RegisterKeyBind(key, fn) assert(not binds[key]) binds[key] = fn end
-Key = { F5=5, F6=6, F7=7, F8=8, F9=9 }
+function RegisterKeyBind(key,fn) assert(not binds[key]) binds[key]=fn end
+function LoopInGameThreadWithDelay(ms,fn) assert(ms==25) poll=fn end
+Key={F5=5,F6=6,F7=7,F8=8,F9=9}
+local files={}
+local store=require("pcp_store")
+store.save=function(slot,g,r) files[slot]=store.encode(g,r) return true end
+store.load=function(data,slot) if files[slot] then return store.decode(data,files[slot]) end return nil,"빈 슬롯" end
 require("main")
-local function press(key, count)
-    for _ = 1, count or 1 do binds[key]() end
+local function press(key,count) for _=1,count or 1 do binds[key]() end end
+local function has(text)
+    for _,o in ipairs(objects) do if o.text and o.text:find(text,1,true) then return end end
+    error("missing text "..text)
 end
-local function has(i, str) assert(labels[i].text:find(str, 1, true), labels[i].text) end
-press(8)
+local function click(text)
+    for _,o in ipairs(objects) do
+        if o.label and o.label.text==text and o.visibility~=1 then
+            o.pressed=true poll() o.pressed=false poll()
+            assert(attached,"lost panel") return
+        end
+    end
+    error("missing button "..text)
+end
+local function typeIn(hint,text)
+    for _,o in ipairs(objects) do
+        if o.hint and o.hint:find(hint,1,true) then o.text=text poll() return end
+    end
+    error(hint)
+end
+press(8) press(6)
+controllers={player("BP_PalPlayerController_Title_C",true,true),player("BP_PalPlayerController_C",false,true),
+    player("BP_PalPlayerController_C",true,false)}
 press(6)
-controllers = {
-    player("BP_PalPlayerController_Title_C", true, true),
-    player("BP_PalPlayerController_C", false, true),
-    player("BP_PalPlayerController_C", true, false),
-}
+assert(not attached and #objects==0 and reads==0)
+controllers[4]=me
 press(6)
-assert(not attached and constructed == 0 and reads == 0)
-controllers[#controllers + 1] = controller
-press(6)
-assert(attached and reads > 0)
-local first = attached
-has(2, "쇠뇌   × 1")
-has(3, "내장 제작법")
-press(0xBB, 2)
-has(4, "금속 광석    × 64")
-has(4, "잉여 4")
+assert(attached and reads>0 and me.bShowMouseCursor)
+local first=attached
+press(0xBB,2)
+has("쇠뇌   × 3") has("64")
 press(9)
-assert(attached == first)
-has(4, "전체 32")
-has(4, "위에서 합산")
-press(7)
-has(2, "돌격 소총")
-press(8)
-has(2, "쇠뇌")
-press(5)
-has(2, "조악한 탄약")
-press(0x21)
-has(2, "× 13")
-press(0x22, 2)
-has(2, "× 1")
-press(0xBD)
-has(2, "× 1")
-press(5, 3)
+has("금속 주괴") has("남는 수량")
 press(9)
+assert(attached==first)
+has("위에서 합산")
+press(7) has("돌격 소총") press(8) has("쇠뇌")
+press(5) has("조악한 탄약")
+press(0x21) has("× 11")
+press(0x22,2) press(0xBD) has("× 1")
+typeIn("이름","쇄없음")
+has("검색 결과 없음")
+typeIn("이름","쇠뇌") typeIn("수량","3")
+click("목표 등록") has("전체 목표  ·  1종")
+typeIn("이름","musket") click("목표 등록") has("전체 목표  ·  2종")
+click("내 목표") click("제거") has("전체 목표  ·  1종")
+click("저장") click("저장") assert(files[1])
+click("제거") click("불러오기") click("불러오기") has("전체 목표  ·  1종")
+click("가방 + 현재 거점") click("가방만") click("총 필요량")
+click("보유량") typeIn("보유량 입력","23") click("입력")
+has("23개로 설정")
+click("직접 입력")
+press(0x24)
+assert(attached.visibility==3 and not me.bShowMouseCursor)
+stock={BowGun=3,Musket=3}
+for _=1,60 do poll() end
+has("목표 달성")
 press(6)
-assert(not attached)
-online = true
+assert(me.bShowMouseCursor)
 press(6)
-has(3, "게임 + 내장 제작법")
-press(0xBB, 2)
-has(4, "금속 광석    × 66")
-press(6)
-partial = true
-press(6)
-has(3, "내장 제작법")
-has(4, "금속 광석    × 64")
-attached = nil
+assert(not attached and not me.bShowMouseCursor)
+press(0x23)
+has("핸드건 탄약   × 40")
+attached=nil
 press(8)
-assert(not attached)
+assert(not attached and not me.bShowMouseCursor)
 press(6)
 assert(attached)
-has(2, "쇠뇌")
+has("전체 목표  ·  1종")
 press(6)
-assert(not attached)
--- A failed mount must not block the next attempt or leave a phantom window.
-reject = true
-local originalPrint, messages = print, {}
-print = function(msg) messages[#messages + 1] = msg end
-press(6)
-print = originalPrint
-assert(not attached and table.concat(messages):find("UserWidget did not enter viewport", 1, true))
-reject = false
-press(6)
-assert(attached)
-press(6)
-assert(not attached)
-print("PASS: title/loading guard, UserWidget tree, close/reopen, failed mount recovery, bindings and recipes")
+reject=true
+local original,messages=print,{}
+print=function(msg) messages[#messages+1]=msg end
+press(6) print=original
+assert(not attached and table.concat(messages):find("UserWidget did not enter viewport",1,true))
+reject=false me.bShowMouseCursor=true
+press(6) assert(attached) press(6)
+assert(not attached and me.bShowMouseCursor)
+print("PASS: input, search, HUD, restoration, bench, cursor and mount recovery")
