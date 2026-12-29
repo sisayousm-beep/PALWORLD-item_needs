@@ -38,7 +38,7 @@ local function handle(action,value)
         elseif action=="toggle" or action=="bench" then open(action) end
         return
     end
-    if action=="toggle" then shutdown() return end
+    if action=="toggle" or action=="close" then shutdown() return end
     if action=="pin" then
         if session.plan then
             Panel.open(session,player,true)
@@ -106,4 +106,4 @@ else
         return false
     end)
 end
-log("0.4.0 loaded. F6 planner / Home HUD / End workbench")
+log("0.4.1 loaded. F6 planner / Esc close / Home HUD / End workbench")

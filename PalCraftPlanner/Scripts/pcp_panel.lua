@@ -194,7 +194,7 @@ local function build(player,hud)
     button("slot",344,612,116,32,"","slot")
     button("save",464,612,76,32,T("저장","Save"),"save")
     button("load",544,612,92,32,T("불러오기","Load"),"load")
-    label(nil,672,618,400,11,"muted",T("F9 보기    Insert 등록    Home 고정    F6 닫기","F9 View   Insert Add   Home Pin   F6 Close"))
+    label(nil,672,618,400,11,"muted",T("F9 보기    Insert 등록    Home 고정    Esc 닫기","F9 View   Insert Add   Home Pin   Esc Close"))
     return u
 end
 

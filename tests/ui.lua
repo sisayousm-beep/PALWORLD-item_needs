@@ -108,6 +108,8 @@ controllers={player("BP_PalPlayerController_Title_C",true,true),player("BP_PalPl
 press(6)
 assert(not attached and #objects==0 and reads==0)
 controllers[4]=me
+press(0x1B)
+assert(not attached and reads==0 and input=="game")
 iconsEnabled=true
 press(6)
 assert(attached and reads>0 and me.bShowMouseCursor)
@@ -159,13 +161,19 @@ has("23개로 설정")
 click("직접 입력")
 press(0x24)
 assert(attached.visibility==3 and not me.bShowMouseCursor and input=="game" and look==0)
+local hud=attached
+press(0x1B)
+assert(attached==hud and input=="game" and look==0)
 stock={BowGun=3,Musket=3}
 for _=1,60 do poll() end
 has("목표 달성")
 press(6)
 assert(me.bShowMouseCursor)
-press(6)
-assert(not attached and not me.bShowMouseCursor)
+typeIn("이름","쇠뇌")
+press(0x1B)
+assert(not attached and not me.bShowMouseCursor and input=="game" and look==0)
+press(0x1B)
+assert(not attached and look==0)
 press(0x23)
 has("핸드건 탄약   × 40")
 attached=nil
@@ -181,7 +189,7 @@ print=function(msg) messages[#messages+1]=msg end
 press(6) print=original
 assert(not attached and table.concat(messages):find("UserWidget did not enter viewport",1,true))
 reject=false me.bShowMouseCursor=true
-press(6) assert(attached) press(6)
+press(6) assert(attached) press(0x1B)
 assert(not attached and me.bShowMouseCursor and look==0)
 -- Scaled window. An idle cursor between buttons must not poll the entire menu.
 me.bShowMouseCursor=false
@@ -204,4 +212,4 @@ for _=1,120 do poll() end
 assert(solves>0)
 press(6)
 assert(look==0 and input=="game" and not me.bShowMouseCursor)
-print("PASS: input, search, HUD, restoration, bench, cursor and mount recovery")
+print("PASS: Esc close, input, search, HUD, restoration, bench, cursor and mount recovery")
