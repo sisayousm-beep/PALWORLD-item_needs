@@ -10,7 +10,9 @@ local function player(class,localUser,spawn)
         IsLocalPlayerController=function() return localUser end,GetPlayerUId=function() return {} end,
         bShowMouseCursor=false,K2_GetPawn=function() if spawn then return {IsValid=valid} end end}
 end
+local look,input=0,"game"
 local me=player("BP_PalPlayerController_C",true,true)
+function me:SetIgnoreLookInput(active) look=look+(active and 1 or -1) end
 function FindAllOf(kind)
     assert(kind=="BP_PalPlayerController_C")
     return controllers
@@ -20,7 +22,13 @@ function FindFirstOf(kind)
     return {IsValid=valid,GetRecipeId=function() return FName("HandgunBullet") end,GetProductNum=function() return 2 end}
 end
 local iconsEnabled,requests=false,0
+local pointer,checked,viewports=nil,0,0
 function StaticFindObject(path)
+    if pointer and path:find("WidgetLayoutLibrary") then
+        return {IsValid=valid,GetViewportSize=function() return {X=2400,Y=1350} end,
+            GetViewportScale=function() return 1.25 end,
+            GetMousePositionOnViewport=function() viewports=viewports+1 return pointer end}
+    end
     if iconsEnabled and path:find("DT_ItemIconDataTable_Common") then
         return {IsValid=valid,FindRow=function(_,id)
             if id=="BowGun" then return {Icon={GetObjectID=function() return {GetAssetPathName=function() return FName("BowGun") end} end}} end
@@ -36,7 +44,7 @@ function StaticFindObject(path)
             return stock[id:ToString()] or 0
         end}
     end
-    return {IsValid=valid,path=path,SetInputMode_GameAndUIEx=ignore,SetInputMode_GameOnly=ignore}
+    return {IsValid=valid,path=path,SetInputMode_UIOnlyEx=function(_,p,focus,lock,flush) assert(p==me and focus and lock==0 and flush) input="ui" end,SetInputMode_GameOnly=function() input="game" end}
 end
 function StaticConstructObject(kind,owner)
     assert(owner:IsValid())
@@ -49,10 +57,10 @@ function StaticConstructObject(kind,owner)
         path=kind.path, IsValid=valid,
         SetBrushFromSoftTexture=function(self,ref) self.texture=ref requests=requests+1 end, Font={}, SetColorAndOpacity=ignore,
         SetBrushColor=ignore,SetSize=ignore,SetAnchors=ignore,SetPosition=ignore,SetBackgroundColor=ignore,
-        SetContent=function(self,t) self.label=t end,SetHintText=function(self,t) self.hint=t end,
+        SetToolTipText=function(self,t) self.tip=t end,SetContent=function(self,t) self.label=t end,SetHintText=function(self,t) self.hint=t end,
         SetVisibility=function(self,n) self.visibility=n end,
         SetText=function(self,v) self.text=v end,GetText=function(self) return FName(self.text or "") end,
-        IsPressed=function(self) return self.pressed end,IsHovered=valid,
+        IsPressed=function(self) checked=checked+1 return self.pressed end,IsHovered=valid,
         AddChildToCanvas=function(self) return self end,
         AddToViewport=function(self,z)
             assert(self.path=="/Script/UMG.UserWidget" and (self.visibility==3 or self.visibility==4))
@@ -104,7 +112,7 @@ iconsEnabled=true
 press(6)
 assert(attached and reads>0 and me.bShowMouseCursor)
 local first=attached
-assert(requests==3)
+assert(requests==3 and look==1 and input=="ui")
 for _=1,60 do poll() end
 assert(requests==3,"icons refreshed without a change")
 press(0xBB,2)
@@ -113,20 +121,22 @@ press(9)
 has("금속 주괴") has("남는 수량")
 press(9)
 assert(attached==first)
-has("공통 부품") has("경로 수량")
-local function toggleRoot()
-    local seen=0
+has("공통") has("부족 64")
+local function clickNode(title)
     for _,o in ipairs(objects) do
-        if o.label and o.label.text=="−" and o.visibility~=1 then
-            seen=seen+1
-            if seen==2 then o.pressed=true poll() o.pressed=false poll() return end
+        if o.tip and o.tip:find(title,1,true)==1 and o.label and o.visibility~=1 and o.label.text=="" then
+            o.pressed=true poll() o.pressed=false poll()
+            return
         end
     end
-    error("missing tree toggle")
+    error("node not found "..title)
 end
-toggleRoot()
-click("모두 펼치기")
-has("공통 부품")
+clickNode("금속 주괴   ")
+has("상위 단계")
+click("상위 단계")
+clickNode("쇠뇌   ")
+click("전체 트리")
+has("공통")
 press(7) has("돌격 소총") press(8) has("쇠뇌")
 press(5) has("조악한 탄약")
 press(0x21) has("× 11")
@@ -148,7 +158,7 @@ click("보유량") typeIn("보유량 입력","23") click("입력")
 has("23개로 설정")
 click("직접 입력")
 press(0x24)
-assert(attached.visibility==3 and not me.bShowMouseCursor)
+assert(attached.visibility==3 and not me.bShowMouseCursor and input=="game" and look==0)
 stock={BowGun=3,Musket=3}
 for _=1,60 do poll() end
 has("목표 달성")
@@ -172,5 +182,26 @@ press(6) print=original
 assert(not attached and table.concat(messages):find("UserWidget did not enter viewport",1,true))
 reject=false me.bShowMouseCursor=true
 press(6) assert(attached) press(6)
-assert(not attached and me.bShowMouseCursor)
+assert(not attached and me.bShowMouseCursor and look==0)
+-- Scaled window. An idle cursor between buttons must not poll the entire menu.
+me.bShowMouseCursor=false
+pointer={X=425,Y=225}
+press(6)
+local plan=require("pcp_plan")
+local oldSolve,solves=plan.solve,0
+plan.solve=function(...) solves=solves+1 return oldSolve(...) end
+checked=0
+for _=1,1200 do poll() end
+assert(solves==0 and checked==0 and viewports==1200)
+pointer.X,pointer.Y=415+390,213+115
+click("필요 재료")
+has("원재료  /  획득처")
+assert(checked>=2 and checked<=4 and solves==0)
+pointer.X,pointer.Y=(415+644)*1.25,(213+117)*1.25
+click("제작 트리") has("목표 1 / 1")
+stock.Wood=12
+for _=1,120 do poll() end
+assert(solves>0)
+press(6)
+assert(look==0 and input=="game" and not me.bShowMouseCursor)
 print("PASS: input, search, HUD, restoration, bench, cursor and mount recovery")

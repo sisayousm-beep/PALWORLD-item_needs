@@ -96,11 +96,17 @@ function Plan.maximum(data, id, stock, routes)
     local inventory = {}
     for key, n in pairs(stock) do inventory[key] = n end
     inventory[data.recipes[id].product or id] = 0
-    local lo, hi = 0, Plan.limit
+    local function fits(amount)
+        local ok,result=pcall(Plan.solve,data,{[id]=amount},inventory,routes)
+        return ok and not next(result.missing)
+    end
+    -- Most equipment and building previews cannot make even one unit.
+    if not fits(1) then return 0 end
+    if not fits(2) then return 1 end
+    local lo,hi=2,Plan.limit
     while lo < hi do
-        local mid = (lo + hi + 1) // 2
-        local ok, result = pcall(Plan.solve, data, { [id]=mid }, inventory, routes)
-        if ok and not next(result.missing) then lo = mid else hi = mid - 1 end
+        local mid=(lo+hi+1)//2
+        if fits(mid) then lo=mid else hi=mid-1 end
     end
     return lo
 end

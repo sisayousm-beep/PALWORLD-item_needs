@@ -4,6 +4,7 @@ local M = { pageSize=8, listSize=7 }
 
 local function normalize(str) return (str:lower():gsub("[%s_%-]","")) end
 local function selectAt(s,i)
+    if not s.combined then s.trail,s.folded={},{} end
     s.index = i
     s.id = s.matches[i]
     s.qty = s.goals[s.id] or 1
@@ -14,9 +15,11 @@ function M.search(s,query,group)
     s.query, s.group = query, group
     local ids = group == 0 and s.data.all or s.data.groups[group].ids
     local q = normalize(query)
+    if q=="" then s.matches=ids selectAt(s,1) return end
     s.matches = {}
     for _,id in ipairs(ids) do
-        if q == "" or normalize(s.data.names[id]):find(q,1,true) or normalize(id):find(q,1,true) then
+        if not s.terms[id] then s.terms[id]=normalize(s.data.names[id]).."\0"..normalize(id) end
+        if s.terms[id]:find(q,1,true) then
             s.matches[#s.matches+1] = id
         end
     end
@@ -32,7 +35,7 @@ end
 
 function M.new(data)
     local goals,routes = Store.load(data,0)
-    local s = { data=data, goals=goals or {}, routes=goals and routes or {}, tab=1,
+    local s = { data=data, terms={},trail={},goals=goals or {}, routes=goals and routes or {}, tab=1,
         combined=goals and next(goals) ~= nil, filter=false, mode=1, slot=1, message="", manual={}, page=1 }
     if not goals and routes ~= T("빈 슬롯", "Empty slot") then s.message=routes end
     M.search(s,"",1)
@@ -66,21 +69,40 @@ function M.refresh(s,player)
     for id in pairs(full.need) do relevant[id]=true end
     for id in pairs(s.goals) do relevant[id]=true end
     local selectedValid = s.id ~= nil
-    if s.id and s.combined then
+    if s.id and s.combined and not goals[s.id] then
         local good, single = pcall(calc,s,{[s.id]=1},{})
         selectedValid = good
         if good then for id in pairs(single.need) do relevant[id]=true end end
     end
+    s.full,s.relevant,s.selectedValid=full,relevant,selectedValid
+    M.sync(s,player,true)
+end
+
+local function sameCounts(old,new)
+    if not old then return false end
+    for id,n in pairs(new) do if n~=old[id] then return false end end
+    for id in pairs(old) do if new[id]==nil then return false end end
+    return true
+end
+
+-- Reuse the stock-independent recipe and avoid repainting identical snapshots.
+function M.sync(s,player,force,hud)
+    if not force and (not s.plan or s.mode>=3) then return false end
+    local old,statusBefore,knownBefore=s.stock,s.status,s.known
     if s.mode == 4 then
         s.stock,s.status,s.known = s.manual,T("직접 입력", "Manual"),true
     else
-        local success, stock,status,known = pcall(Live.counts,player,s.data,relevant,s.mode)
+        local success, stock,status,known = pcall(Live.counts,player,s.data,s.relevant,s.mode)
         if success then s.stock,s.status,s.known = stock,status,known
         else s.stock,s.status,s.known = {},T("재고 미연결 · 총량 표시", "No inventory · totals"),false end
     end
-    s.full = full
-    s.plan = calc(s,goals,s.stock)
-    if selectedValid and s.known then s.max = Plan.maximum(s.data,s.id,s.stock,s.routes) end
+    if not force and knownBefore==s.known and statusBefore==s.status and sameCounts(old,s.stock) then return false end
+    s.plan=s.known and calc(s,s.full.goals,s.stock) or s.full
+    s.max=nil
+    if not hud and s.selectedValid and s.known then
+        s.max=Plan.maximum(s.data,s.id,s.stock,s.routes)
+    end
+    return true
 end
 
 local function save(s)
@@ -112,6 +134,9 @@ local function changeRoute(s,id)
 end
 
 function M.act(s,a,value)
+    if a=="add" or a=="remove" or a=="edit" or a=="scope" or a=="cycleGoal" or a=="showTree" or a=="load" or a=="bench" then
+        s.trail,s.folded={},{}
+    end
     local count = #s.matches
     local was = s.confirm
     s.message, s.confirm = "",nil
@@ -154,7 +179,12 @@ function M.act(s,a,value)
         s.focus,s.page,s.folded=keys[(current-1+value)%#keys+1],1,{}
         jump(s,s.focus)
     elseif a=="fold" then s.folded[value]=not s.folded[value] or nil
-    elseif a=="unfold" then s.folded,s.page={},1
+    elseif a=="unfold" then s.folded,s.trail,s.page={},{},1
+    elseif a=="branch" then
+        if value.via then s.trail[#s.trail+1]=value.via end
+        s.trail[#s.trail+1]=value.id
+        s.page=1
+    elseif a=="up" then table.remove(s.trail) s.page=1
     elseif a=="edit" then jump(s,value) s.focus=value s.message=T("수량을 바꾸고 목표 수정을 누르세요", "Change quantity and click Update goal")
     elseif a=="remove" then
         s.goals[value]=nil

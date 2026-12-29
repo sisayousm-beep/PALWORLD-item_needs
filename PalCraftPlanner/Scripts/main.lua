@@ -25,6 +25,8 @@ local function open(action)
     mode,elapsed,rotation="full",0,0
 end
 
+local displayOnly={tab=true,filter=true,page=true,save=true,slot=true,branch=true,up=true,
+    fold=true,unfold=true,manualQty=true}
 local function handle(action,value)
     if mode and not Panel.alive() then shutdown() session=nil end
     if not mode then
@@ -47,8 +49,11 @@ local function handle(action,value)
     if action=="view" then action,value="tab",session.tab%6+1 end
     if action=="clear" then action,value="search","" end
     Model.act(session,action,value)
-    Model.refresh(session,player)
-    Panel.update(session,rotation)
+    local quantity=action=="quantity" or action=="maximum" or action=="delta"
+    if not displayOnly[action] and not (quantity and session.combined) then
+        Model.refresh(session,player)
+    end
+    Panel.update(session,rotation//3)
 end
 
 local function safe(fn,...)
@@ -67,16 +72,21 @@ end
 local function tick()
     if not mode then return end
     if not Panel.alive() then shutdown() session=nil return end
-    local action,value=Panel.poll(session)
-    if action then handle(action,value) end
-    if not mode then return end
+    if mode=="full" then
+        local action,value=Panel.poll(session)
+        if action then handle(action,value) return end
+    end
+    Panel.loadPending(session)
     elapsed=elapsed+1
-    if elapsed>=60 then
+    local hud=mode=="hud"
+    if elapsed>=(hud and 60 or 120) then
         elapsed=0
         if not player:K2_GetPawn():IsValid() then shutdown() session=nil return end
         rotation=rotation+1
-        Model.refresh(session,player)
-        Panel.update(session,rotation//3)
+        local changed=Model.sync(session,player,false,hud)
+        if changed or (hud and rotation%3==0 and session.plan and session.plan.total-session.plan.ready>5) then
+            Panel.update(session,rotation//3)
+        end
     end
 end
 
@@ -96,4 +106,4 @@ else
         return false
     end)
 end
-log("0.3.0 loaded. F6 planner / Home HUD / End workbench")
+log("0.4.0 loaded. F6 planner / Home HUD / End workbench")

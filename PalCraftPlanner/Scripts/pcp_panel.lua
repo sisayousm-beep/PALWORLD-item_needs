@@ -37,7 +37,7 @@ local function build(player,hud)
     host.WidgetTree=tree
     local root=make("CanvasPanel",tree)
     tree.RootWidget=root
-    local u={host=host,player=player,hud=hud,controls={},buttons={},fields={},cache={},icons={},rows={}}
+    local u={host=host,player=player,hud=hud,controls={},buttons={},fields={},cache={},pending={},icons={},rows={}}
     local width,height=1090,654
     local function place(w,x,y,sx,sy)
         local slot=root:AddChildToCanvas(w)
@@ -71,7 +71,7 @@ local function build(player,hud)
         b:SetContent(t)
         b:SetBackgroundColor(C.btn)
         local slot=place(b,x,y,w,h)
-        local entry={slot=slot,button=b,label=t,action=action,value=value}
+        local entry={x=x,y=y,w=w,h=h,key=key,slot=slot,button=b,label=t,action=action,value=value}
         u.controls[key]=entry
         u.buttons[#u.buttons+1]=entry
     end
@@ -149,27 +149,44 @@ local function build(player,hud)
     for i=1,4 do label("head"..i,x[i],148,({300,100,128,164})[i],11,"muted") end
     for i=1,M.pageSize do
         local y=176+(i-1)*44
-        local row={lines={}}
-        u.rows[i]=row
-        row.bg=rect(344,y,724,43,"row")
-        for j=1,6 do row.lines[j]=rect(360+(j-1)*20,y,2,44,"line") end
-        row.elbow=rect(360,y+21,16,2,"line")
-        row.down=rect(360,y+36,2,8,"line")
-        row.track=rect(772,y+34,108,3,"btn")
-        row.fill=rect(772,y+34,108,3,"mint")
-        button("fold"..i,348,y+7,28,30,"","fold")
+        u.rows[i]={bg=rect(344,y,724,43,"row")}
         icon("row"..i,356,y+5,34)
         for j=1,4 do label("cell"..i..j,x[j],y+11,({296,104,128,164})[j],12,"ink") end
         button("tree"..i,576,y+5,72,34,T("트리","Tree"),"showTree")
         button("action"..i,896,y+5,104,34,"","noop")
         button("other"..i,1004,y+5,56,34,"","noop")
     end
+
+    -- Fixed pools for the visible tree only. Five columns, at most eleven nodes.
+    u.links,u.cards={},{}
+    for i=1,22 do u.links[i]=rect(0,0,2,2,"line") end
+    for i=1,11 do
+        local key="node"..i
+        local card={}
+        u.cards[i]=card
+        button(key,0,0,1,1,"","noop")
+        card.track=rect(0,0,1,3,"btn")
+        card.fill=rect(0,0,1,3,"mint")
+        icon(key,0,0,i==1 and 60 or 46)
+        label(key.."Name",0,0,200,i==1 and 15 or 12,"ink")
+        label(key.."Count",0,0,200,10,"muted")
+        label(key.."State",0,0,200,12,"gold")
+        label(key.."Mark",0,0,28,14,"mint")
+        label(key.."Shared",0,0,56,9,"muted")
+        if i>1 then
+            for _,field in ipairs({"Name","Count","State"}) do
+                local control=u.controls[key..field]
+                control.center=pcall(function() control.label:SetJustification(1) end)
+            end
+        end
+    end
+    button("up",692,540,116,32,T("상위 단계","Up a level"),"up")
     label("empty",372,316,668,14,"mint")
     button("filter",344,540,144,32,"","filter")
     field("manualQty",500,540,168,32,T("보유량 입력","Stock count"))
     button("older",344,540,108,32,T("이전 목표","Prev goal"),"cycleGoal",-1)
     button("newer",456,540,108,32,T("다음 목표","Next goal"),"cycleGoal",1)
-    button("unfold",572,540,116,32,T("모두 펼치기","Expand all"),"unfold")
+    button("unfold",572,540,116,32,T("전체 트리","Full tree"),"unfold")
     button("prev",880,540,48,32,"‹","page",-1)
     label("page",948,546,72,12,"muted")
     button("next",1020,540,48,32,"›","page",1)
@@ -206,9 +223,10 @@ local function move(slot,x,y)
     slot:SetPosition({X=x-(ui.hud and 350 or 545),Y=y+(ui.hud and 106 or -327)})
 end
 
-local function picture(key,s,id,x)
+local function picture(key,s,id,x,y)
     local icon=ui.icons[key]
-    if x and x~=icon.x then
+    if x and (x~=icon.x or y and y~=icon.y) then
+        icon.y=y or icon.y
         move(icon.slot,x,icon.y)
         move(icon.tile.slot,x,icon.y)
         move(ui.controls[key.."fallback"].slot,x+(icon.size-16)/2,icon.y+(icon.size-20)/2)
@@ -216,13 +234,15 @@ local function picture(key,s,id,x)
     end
     if icon.id==id then return end
     icon.id=id
+    ui.pending[key]=nil
     icon.image:SetVisibility(1)
     icon.tile.widget:SetVisibility(id and 3 or 1)
     local fallback=""
     if id then
-        local ok,bound=pcall(Icons.bind,icon.image,s.data,id)
+        local ok,bound=pcall(Icons.bind,icon.image,s.data,id,'native')
         if ok and bound then icon.image:SetVisibility(3)
         else
+            ui.pending[key]=id
             local name=s.data.names[id] or id
             fallback=name:sub(1,(utf8.offset(name,2) or #name+1)-1)
         end
@@ -230,38 +250,102 @@ local function picture(key,s,id,x)
     put(key.."fallback",fallback)
 end
 
+function Panel.loadPending(s)
+    local key,id=next(ui.pending)
+    if not key or not Icons.advance() then return end
+    ui.pending[key]=nil
+    local icon=ui.icons[key]
+    if icon.id~=id then return end
+    local ok,bound=pcall(Icons.bind,icon.image,s.data,id,"fallback")
+    if ok and bound then
+        icon.image:SetVisibility(3)
+        put(key.."fallback","")
+    end
+end
+
 local function visible(obj,show)
     obj.widget:SetVisibility(show and 3 or 1)
 end
 
+
+local function layout(slot,x,y,w,h)
+    move(slot,x,y)
+    slot:SetSize({X=w,Y=h})
+end
+
+local function drawGraph(s,tree)
+    if not tree and ui.graph==false then return end
+    if tree then
+        local layoutKey=s.page.."|"..table.concat(s.trail,"/").."|"..tostring(s.folded[tree.id])
+        if ui.graphPlan==tree.plan and ui.graphKey==layoutKey then return end
+        ui.graphPlan,ui.graphKey=tree.plan,layoutKey
+    else
+        ui.graphPlan=nil
+    end
+    ui.graph=tree~=nil
+    for i,link in ipairs(ui.links) do
+        local l=tree and tree.lines[i]
+        visible(link,l)
+        if l then layout(link.slot,l.x,l.y,l.w,l.h) end
+    end
+    for i,card in ipairs(ui.cards) do
+        local n=tree and tree.nodes[i]
+        local root=i==1
+        local key="node"..i
+        local b=ui.controls[key]
+        put(key,"",false,not n)
+        visible(card.track,n and n.progress)
+        visible(card.fill,n and n.progress and n.progress>0)
+        if n then
+            local x,y,w,h=n.x,n.y,n.w,n.h
+            local name=s.data.names[n.id]
+            b.action,b.value=n.action or "noop",n.action=="branch" and n or n.id
+            b.x,b.y,b.w,b.h=x,y,w,h
+            layout(b.slot,x,y,w,h)
+            b.button:SetBackgroundColor(root and C.root or n.branch and C.btn or C.row)
+            local actual=s.known and tostring(n.have) or "—"
+            local amount=actual.." / "..n.total
+            local hint=name.."   "..amount.."   ·   "..n.status
+            if n.shared then hint=hint..T("   ·   이 경로 ","   ·   This path ")..n.amount end
+            if n.branch then
+                hint=hint.."   ·   "..tree.plan.steps[n.id].batches..T("회 제작"," runs")
+                if n.action=="branch" then hint=hint..T("   ·   클릭해서 하위 재료 보기","   ·   Click for ingredients") end
+            end
+            pcall(function() b.button:SetToolTipText(FText(hint)) end)
+            layout(card.track.slot,x,y+h-3,w,3)
+            if n.progress then layout(card.fill.slot,x,y+h-3,w*n.progress,3) end
+            picture(key,s,n.id,root and x+10 or n.cx-23,root and y+8 or y+4)
+            local function text(field,value,dy,style)
+                local c=ui.controls[key..field]
+                local tw=root and w-112 or w-8
+                local str=View.fit(value,tw,field=="Count" and 10 or (root and field=="Name" and 15 or 12))
+                layout(c.slot,root and x+82 or x+(c.center and 4 or 10),y+dy,tw,26)
+                put(key..field,str,style)
+            end
+            text("Name",name,root and 4 or 50,"ink")
+            text("Count",T("확보 ","Held ")..amount,root and 31 or 73,"muted")
+            text("State",n.status,root and 50 or 92,n.color)
+            local mark=n.action=="branch" and "+" or n.action=="up" and "‹" or n.action=="unfold" and "↶" or n.action=="fold" and (n.collapsed and "+" or "−") or ""
+            move(ui.controls[key.."Mark"].slot,x+w-24,y+4)
+            put(key.."Mark",mark)
+            move(ui.controls[key.."Shared"].slot,x+6,y+6)
+            put(key.."Shared",n.shared and T("공통","Shared") or "")
+        else
+            picture(key,s,nil)
+            for _,field in ipairs({"Name","Count","State","Mark","Shared"}) do put(key..field,"") end
+        end
+    end
+end
+
 local function drawRow(i,s,r)
     local row=ui.rows[i]
-    local y=176+(i-1)*44
-    local depth=r.depth and math.min(r.depth,6)
-    local x=360+(depth or 0)*20
-    local nameX=depth and x+60 or 400
-    local id=r.id
-    visible(row.bg,id)
-    row.bg.widget:SetBrushColor(depth==0 and C.root or (i%2==1 and C.row or C.alt))
-    for j,line in ipairs(row.lines) do
-        visible(line,depth and (j==depth or j<depth and r.lines[j]))
-        line.slot:SetSize({X=2,Y=depth==j and r.last and 22 or 44})
-    end
-    visible(row.elbow,depth and depth>0)
-    if depth and depth>0 then move(row.elbow.slot,x-20,y+21) end
-    visible(row.down,r.branch and not r.folded and depth<6)
-    if depth then move(row.down.slot,x,y+36) end
-    local fold=ui.controls["fold"..i]
-    fold.value=r.toggle
-    move(fold.slot,x-14,y+7)
-    put("fold"..i,r.folded and "+" or "−",false,not r.toggle)
-    picture("row"..i,s,id,depth and x+20 or 356)
+    visible(row.bg,r.id)
+    picture("row"..i,s,r.id)
     local name=ui.controls["cell"..i.."1"]
-    move(name.slot,nameX,y+11)
-    local maxWidth=(r.goal and 568 or 656)-nameX
+    move(name.slot,400,187+(i-1)*44)
+    local maxWidth=r.goal and 168 or 256
     name.slot:SetSize({X=maxWidth,Y=30})
-    local suffix=r.shared and T(" · 공통"," · shared") or ""
-    local value=View.fit(r[1] or "",maxWidth-(r.shared and 60 or 0),12)..suffix
+    local value=View.fit(r[1] or "",maxWidth,12)
     if name.tip~=r[1] then
         name.tip=r[1]
         pcall(function()
@@ -269,13 +353,10 @@ local function drawRow(i,s,r)
             name.label:SetVisibility(r[1] and 0 or 3)
         end)
     end
-    put("cell"..i.."1",value,depth==0 and "mint" or "ink")
+    put("cell"..i.."1",value,"ink")
     put("cell"..i.."2",View.fit(r[2] or "",100,12),"ink")
     put("cell"..i.."3",View.fit(r[3] or "",128,12),"ink")
     put("cell"..i.."4",r.action and "" or View.fit(r[4] or "",164,12),r.color or "ink")
-    visible(row.track,r.progress)
-    visible(row.fill,r.progress and r.progress>0)
-    if r.progress then row.fill.slot:SetSize({X=108*r.progress,Y=3}) end
     ui.controls["tree"..i].value=r.goal
     put("tree"..i,T("트리","Tree"),false,not r.goal)
     local first,other=ui.controls["action"..i],ui.controls["other"..i]
@@ -320,8 +401,10 @@ local function update(s,tick)
     local cycle=tree and tree.count>1
     put("older",T("이전 목표","Prev goal"),false,not cycle)
     put("newer",T("다음 목표","Next goal"),false,not cycle)
-    move(ui.controls.unfold.slot,cycle and 572 or 344,540)
-    put("unfold",T("모두 펼치기","Expand all"),false,not (tree and next(s.folded)))
+    ui.controls.unfold.x=cycle and 572 or 344
+    move(ui.controls.unfold.slot,ui.controls.unfold.x,540)
+    put("unfold",T("전체 트리","Full tree"),false,not (tree and (tree.depth>0 or s.folded[tree.id])))
+    put("up",T("상위 단계","Up a level"),false,not (tree and tree.depth>0))
     put("prev","‹",false,s.page<=1)
     put("next","›",false,s.page>=s.pages)
     put("slot",T("프리셋 ", "Preset ")..s.slot.." / 3")
@@ -350,32 +433,60 @@ local function update(s,tick)
     if ui.qty~=s.qty then updateField("quantity",tostring(s.qty)) ui.qty=s.qty end
     for i,name in ipairs(View.tabs) do put("tab"..i,name,i==s.tab) end
     for i=1,4 do put("head"..i,view.head[i] or "") end
-    for i=1,M.pageSize do drawRow(i,s,view.rows[i] or {}) end
+    if not tree or not ui.graph then
+        for i=1,M.pageSize do drawRow(i,s,view.rows[i] or {}) end
+    end
+    drawGraph(s,tree)
     put("empty",view.empty)
     ui.fields.manualQty:SetVisibility(s.mode==4 and s.tab==6 and 0 or 1)
     local hint=T("목표 등록 시 자동 저장됩니다 · 다른 작업은 프리셋으로 보관하세요", "Goals save automatically. Use presets to keep other plans.")
     if s.tab==6 then hint=s.mode==4 and T("위에 보유량을 적고 해당 재료의 입력을 누르세요", "Enter a stock count above, then click Set on a row.") or T("우측 상단 재고 버튼으로 가방, 총량, 직접 입력을 전환하세요", "Use the stock button above to switch sources.")
     elseif tree then
-        hint=cycle and T("− 로 가지 접기   ·   공통 부품은 한 번만 합산   ·   필요 재료와 HUD는 전체 목표 기준","Fold with −. Shared parts count once. Materials and HUD cover all goals.")
-            or T("− 로 가지 접기   ·   경로 수량은 해당 가지에서 쓰는 양입니다. 공통 부품은 한 번만 합산합니다.","Fold with −. Branch shows local use. Shared parts count once.")
+        if tree.depth>0 then
+            local path={s.data.names[tree.id]}
+            for _,id in ipairs(s.trail) do path[#path+1]=s.data.names[id] end
+            hint=table.concat(path,"  >  ")
+        else
+            hint=T("+ 부품 클릭으로 하위 재료 보기   ·   공통 부품의 부족량은 목표 전체 기준입니다",
+                "Click + to inspect a part. Shared shortages cover this goal once.")
+        end
     elseif s.combined then hint=T("합산 중 · 왼쪽에서 선택한 수량은 등록 또는 수정 후 반영됩니다", "Combined view · add or update the selected item to apply changes.") end
     put("message",View.fit(s.message~="" and s.message or hint,724,11),s.message~="" and "gold" or "muted")
 end
 
-local function inputMode(active)
+
+local function acquireInput()
     local p=ui.player
-    if not valid(p) or ui.hud or ui.hadCursor then return end
-    p.bShowMouseCursor=active
+    -- Ignore counters stack. Add exactly one lock of our own and balance it on close.
+    ui.look=pcall(function() p:SetIgnoreLookInput(true) end)
+    if ui.hadCursor then return end
+    ui.cursor=true
+    p.bShowMouseCursor=true
     local lib=StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     if valid(lib) then
-        if active then lib:SetInputMode_GameAndUIEx(p,ui.host,0,false,false)
-        else lib:SetInputMode_GameOnly(p,false) end
+        ui.input=lib
+        local focus=ui.host
+        if not pcall(function() focus:SetIsFocusable(true) end) then focus=ui.controls.close.button end
+        if pcall(function() lib:SetInputMode_UIOnlyEx(p,focus,0,true) end) then return end
+        pcall(function() lib:SetInputMode_GameAndUIEx(p,focus,0,false,true) end)
+    end
+    ui.move=pcall(function() p:SetIgnoreMoveInput(true) end)
+end
+
+local function releaseInput()
+    local p=ui.player
+    if not valid(p) then return end
+    if ui.look then pcall(function() p:SetIgnoreLookInput(false) end) end
+    if ui.move then pcall(function() p:SetIgnoreMoveInput(false) end) end
+    if ui.cursor then
+        if valid(ui.input) then pcall(function() ui.input:SetInputMode_GameOnly(p,true) end) end
+        p.bShowMouseCursor=false
     end
 end
 
 function Panel.close()
     if not ui then return end
-    if ui.cursor then pcall(inputMode,false) end
+    if not ui.hud then pcall(releaseInput) end
     local host=ui.host
     ui=nil
     if valid(host) and host:IsInViewport() then host:RemoveFromParent() end
@@ -393,23 +504,52 @@ function Panel.open(s,player,hud)
     ui.host:AddToViewport(100)
     assert(ui.host:IsInViewport(),"UserWidget did not enter viewport")
     if not hud then
-        ui.cursor=true
-        local ok,err=pcall(inputMode,true)
+        ui.layout=StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        local ok,err=pcall(acquireInput)
         if not ok then print("[PalCraftPlanner] Cursor: "..tostring(err).."\n") end
     end
     print("[PalCraftPlanner] "..(hud and "HUD" or "Panel").." opened\n")
 end
 
+-- Viewport coordinates are DPI scaled. Avoid a native call for every button.
+local function pointer()
+    local lib=ui.layout
+    if ui.frame%20==1 then
+        local screen=lib:GetViewportSize(ui.player)
+        local dpi=lib:GetViewportScale(ui.player)
+        assert(dpi>0 and screen.X>0 and screen.Y>0)
+        ui.left,ui.top,ui.dpi=screen.X/(2*dpi)-545,screen.Y/(2*dpi)-327,dpi
+    end
+    local pos=lib:GetMousePositionOnViewport(ui.player)
+    return pos.X-ui.left,pos.Y-ui.top,pos.X/ui.dpi-ui.left,pos.Y/ui.dpi-ui.top
+end
+
+local function nearButton(b,x,y)
+    return x>=b.x-2 and x<=b.x+b.w+2 and y>=b.y-2 and y<=b.y+b.h+2
+end
+
 function Panel.poll(s)
     if ui.hud then return end
-    local query=fieldValue("search")
-    if query~=s.query then return "search",query end
-    local n=fieldValue("quantity")
-    if n~=tostring(s.qty) and n:match("^%d+$") and tonumber(n)>0 and tonumber(n)<=Plan.limit then
-        return "quantity",n
+    ui.frame=(ui.frame or 0)+1
+    if ui.cursor and ui.frame%4==1 and not ui.player.bShowMouseCursor then
+        ui.player.bShowMouseCursor=true
+    end
+    local x,y,scaledX,scaledY
+    if ui.layout then
+        local ok,px,py,sx,sy=pcall(pointer)
+        if ok then x,y,scaledX,scaledY=px,py,sx,sy else ui.layout=nil end
+    end
+    if not x or ui.frame%3==1 then
+        local query=fieldValue("search")
+        if query~=s.query then return "search",query end
+        local n=fieldValue("quantity")
+        if n~=tostring(s.qty) and n:match("^%d+$") and tonumber(n)>0 and tonumber(n)<=Plan.limit then
+            return "quantity",n
+        end
     end
     for _,b in ipairs(ui.buttons) do
-        if not b.hidden then
+        if not b.hidden and b.action~="noop" and (b.down or not x or nearButton(b,x,y) or
+            (ui.dpi~=1 and nearButton(b,scaledX,scaledY))) then
             local down=b.button:IsPressed()
             local clicked=b.down and not down and b.button:IsHovered()
             b.down=down
@@ -421,7 +561,8 @@ function Panel.poll(s)
                     end
                     s.manualQty=tonumber(amount)
                 end
-                if b.action=="add" and n~=tostring(s.qty) then
+                local n=b.action=="add" and fieldValue("quantity")
+                if n and n~=tostring(s.qty) then
                     ui.qty=nil
                     return "quantity",n
                 end

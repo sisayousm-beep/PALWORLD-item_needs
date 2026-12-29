@@ -73,8 +73,7 @@ local function tableRows(s)
         end
     elseif s.tab==3 then
         local tree=Tree.build(s)
-        head={T("목표와 하위 재료","Goal and ingredients"),T("경로 수량","Branch"),T("확보 / 총 필요","Held / Total"),T("다음 작업","Next action")}
-        return head,tree.rows,"",tree
+        return {},{},"",tree
     elseif s.tab==5 then
         head={T("중간 부품  /  사용 재료", "Part  /  Inputs"),T("필요", "Need"),T("보유", "Have"),T("눌러서 변경", "Click to cycle")}
         for _,id in ipairs(order(data,p.need)) do
@@ -114,7 +113,7 @@ end
 
 function View.render(s)
     local head,rows,empty,tree=tableRows(s)
-    s.pages=math.max(1,math.ceil(#rows/M.pageSize))
+    s.pages=tree and tree.pages or math.max(1,math.ceil(#rows/M.pageSize))
     s.page=math.min(s.page,s.pages)
     local shown={}
     for i=1,M.pageSize do shown[i]=rows[(s.page-1)*M.pageSize+i] end

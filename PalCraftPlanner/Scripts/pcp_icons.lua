@@ -4,9 +4,12 @@ local index
 local aliases={MachineParts2="ElectronicCircuit"}
 
 -- Read only names from the local install manifest. No packaged textures or downloads.
-function Icons.index(lines)
+function Icons.index(lines,chunked)
     local paths,short={},{}
+    local count=0
     for line in lines do
+        count=count+1
+        if chunked and count%2048==0 then coroutine.yield() end
         if line:find("InventoryItemIcon/Texture/",1,true) or line:find("Texture/BuildObject/",1,true) then
             local path,name=line:match("^Pal/Content/(.-/([%w_]+))%.uasset")
             if path then
@@ -29,7 +32,7 @@ function Icons.index(lines)
     return paths
 end
 
-local function manifest()
+local function manifest(chunked)
     local file=io.open("../../../Manifest_UFSFiles_Win64.txt","rb")
     if not file and debug and debug.getinfo then
         local src=debug.getinfo(1,"S").source:gsub("\\","/")
@@ -38,7 +41,20 @@ local function manifest()
     end
     if not file then return {} end
     local handle <close> = file
-    return Icons.index(handle:lines())
+    return Icons.index(handle:lines(),chunked)
+end
+
+-- Step through the manifest only when a native table lookup misses.
+-- The coroutine never owns Unreal objects or calls engine methods.
+local scan
+function Icons.advance()
+    if index then return true end
+    if not scan then scan=coroutine.create(manifest) end
+    local ok,paths=coroutine.resume(scan,true)
+    if coroutine.status(scan)~="dead" then return false end
+    index=ok and paths or {}
+    scan=nil
+    return true
 end
 
 local function findPath(paths,key,building)
@@ -60,13 +76,16 @@ local function setTexture(image,path)
 end
 
 -- Called on the game thread for changed visible slots only. Keep no UObject cache.
-function Icons.bind(image,data,id)
+function Icons.bind(image,data,id,phase)
     local r=data.recipes[id]
     local building=(r and r.building) or id:sub(1,6)=="build:"
     local product=r and r.product or id:gsub("^build:","")
     local key=data.icons and not building and data.icons[product] or product
-    local ok,loaded=pcall(Live.bindIcon,key,building,image)
-    if ok and loaded then return true end
+    if phase~="fallback" then
+        local ok,loaded=pcall(Live.bindIcon,key,building,image)
+        if ok and loaded then return true end
+        if phase=="native" then return false end
+    end
     if not index then
         local ok,paths=pcall(manifest)
         index=ok and paths or {}
