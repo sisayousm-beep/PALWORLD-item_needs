@@ -155,7 +155,7 @@ function M.act(s,a,v,player)
     elseif a=="male" or a=="female" then
         local sex=a=="male" and 1 or 2
         local mask=(s.owned[v] or 0)~sex
-        s.plan=nil
+        Tree.invalidate(s)
         s.owned[v]=mask>0 and mask or nil
         search(s)
     elseif a=="parent" then
@@ -178,7 +178,8 @@ function M.act(s,a,v,player)
     elseif a=="reset" then
         if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시와 수동 등록을 지웁니다" return end
         s.owned,s.only,s.ready,s.scan={},false,false,nil
-        s.manual,s.plan={},nil
+        s.manual={}
+        Tree.invalidate(s)
         E.replaceBox(s.editor,{})
         search(s)
     elseif a=="scan" then
@@ -199,20 +200,24 @@ function M.tick(s,player)
             s.scan=nil
             if ok and scan.count>0 then
                 for id,mask in pairs(scan.found) do s.owned[id]=(s.owned[id] or 0)|mask end
-                s.plan=nil
+                Tree.invalidate(s)
                 E.replaceBox(s.editor,scan.profiles)
                 s.note="상자 "..scan.count.."마리 확인   ·   패시브 확인 "..#scan.profiles.."마리   ·   미확인 칸 "..scan.skipped
                 search(s)
                 refresh(s)
             elseif ok and scan.skipped==0 then
                 E.replaceBox(s.editor,{})
-                s.plan=nil
+                Tree.invalidate(s)
                 s.note="상자가 비어 있습니다. 패시브 유전 탭에서 부모를 직접 등록할 수 있습니다."
                 refresh(s)
             else s.note="상자 조회 실패. 이전 정보가 유지됩니다." end
             return true
         end
-        if scan.next%120==0 then return true end
+        if scan.next-(scan.reported or 0)>=120 then
+            scan.reported=scan.next
+            return "scan"
+        end
+        return
     end
     if s.tab==4 and s.editor.job then return E.tick(s) end
     if s.job then return Tree.resume(s) end

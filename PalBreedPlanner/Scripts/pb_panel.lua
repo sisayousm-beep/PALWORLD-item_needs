@@ -58,7 +58,7 @@ local function build(player)
         t:SetVisibility(3)
         if text then setText(t,text) end
         place(t,x,y,w,32)
-        if key then u.widgets[key]={label=t} end
+        if key then u.widgets[key]={label=t,text=text,style=c or "ink"} end
     end
     local function button(key,x,y,w,h,title,action,value)
         remember(key)
@@ -70,7 +70,7 @@ local function build(player)
         b:SetContent(t)
         b:SetBackgroundColor(colors.button)
         place(b,x,y,w,h)
-        local item={key=key,label=t,button=b,action=action,value=value,x=x,y=y,w=w,h=h}
+        local item={text=title,style="button",hidden=false,key=key,label=t,button=b,action=action,value=value,x=x,y=y,w=w,h=h}
         u.buttons[#u.buttons+1]=item
         u.widgets[key]=item
     end
@@ -116,45 +116,48 @@ local function build(player)
     end
     button("back",824,16,132,40,"이전 목표","back")
     button("close",964,16,116,40,"닫기   Esc","close")
-    section=u.normal
-    label("subtitle",340,68,740,12,"muted")
-    -- The child stays above its two parents in every mode.
-    rect(709,178,2,18,"line")
-    rect(518,195,385,2,"line")
-    rect(518,196,2,16,"line")
-    rect(901,196,2,16,"line")
-    button("child",555,100,310,80,"","child")
-    image("childIcon",566,108,64)
-    label("childName",644,111,218,17,"ink")
-    label("childInfo",644,148,218,10,"mint")
-    for j,x in ipairs({354,737}) do
-        button("parent"..j,x,212,330,74,"","parent",j)
-        image("hero"..j,x+10,219,60)
-        label("sex"..j,x+82,222,226,11,j==1 and "male" or "female")
-        label("parentName"..j,x+82,247,228,15,"ink")
+    function u.buildNormal()
+        u.buildNormal=nil
+        section=u.normal
+        label("subtitle",340,68,740,12,"muted")
+        -- The child stays above its two parents in every mode.
+        rect(709,178,2,18,"line")
+        rect(518,195,385,2,"line")
+        rect(518,196,2,16,"line")
+        rect(901,196,2,16,"line")
+        button("child",555,100,310,80,"","child")
+        image("childIcon",566,108,64)
+        label("childName",644,111,218,17,"ink")
+        label("childInfo",644,148,218,10,"mint")
+        for j,x in ipairs({354,737}) do
+            button("parent"..j,x,212,330,74,"","parent",j)
+            image("hero"..j,x+10,219,60)
+            label("sex"..j,x+82,222,226,11,j==1 and "male" or "female")
+            label("parentName"..j,x+82,247,228,15,"ink")
+        end
+        label("cross",701,233,32,18,"muted","×")
+        label("heading",340,309,485,13,"ink")
+        button("lock",810,300,126,36,"부모 지정","lock")
+        button("swap",810,300,126,36,"성별 바꾸기","swap")
+        button("ready",944,300,136,36,"","ready")
+        for i=1,M.pageSize do
+            local y=348+(i-1)*54
+            local key="pair"..i
+            button(key,340,y,740,50,"","select")
+            image(key.."A",350,y+4,42)
+            label(key.."Left",402,y+13,185,12,"ink")
+            label(key.."Op",589,y+11,32,14,"muted")
+            image(key.."B",628,y+4,42)
+            label(key.."Right",680,y+13,180,12,"ink")
+            label(key.."State",875,y+13,202,11,"mint")
+        end
+        label("problem",360,424,696,13,"amber")
+        label("hint",340,583,540,11,"muted")
+        button("prev",892,574,48,36,"‹","page",-1)
+        label("page",955,582,72,12,"muted")
+        button("next",1032,574,48,36,"›","page",1)
+        section=nil
     end
-    label("cross",701,233,32,18,"muted","×")
-    label("heading",340,309,485,13,"ink")
-    button("lock",810,300,126,36,"부모 지정","lock")
-    button("swap",810,300,126,36,"성별 바꾸기","swap")
-    button("ready",944,300,136,36,"","ready")
-    for i=1,M.pageSize do
-        local y=348+(i-1)*54
-        local key="pair"..i
-        button(key,340,y,740,50,"","select")
-        image(key.."A",350,y+4,42)
-        label(key.."Left",402,y+13,185,12,"ink")
-        label(key.."Op",589,y+11,32,14,"muted")
-        image(key.."B",628,y+4,42)
-        label(key.."Right",680,y+13,180,12,"ink")
-        label(key.."State",875,y+13,202,11,"mint")
-    end
-    label("problem",360,424,696,13,"amber")
-    label("hint",340,583,540,11,"muted")
-    button("prev",892,574,48,36,"‹","page",-1)
-    label("page",955,582,72,12,"muted")
-    button("next",1032,574,48,36,"›","page",1)
-    section=nil
     label("note",340,626,740,11,"muted")
     u.passiveKeys={}
     local function traitButton(key,x,y,w,h,action,value)
@@ -165,43 +168,64 @@ local function build(player)
         label(key,x,y,w,size)
         u.passiveKeys[#u.passiveKeys+1]=key
     end
-    for i=1,M.listSize do
-        traitButton("skill"..i,12,144+(i-1)*49,290,46,"skill")
-    end
-    for row=1,3 do
-        local y=303+(row-1)*43
-        traitButton("focus"..row,340,y,100,37,"focus",row)
-        for col=1,4 do
-            traitButton("slot"..row..col,446+(col-1)*160,y,154,37,"slot",{row,col})
+    function u.buildSkills()
+        u.buildSkills=nil
+        for i=1,M.listSize do
+            traitButton("skill"..i,12,144+(i-1)*49,290,46,"skill")
         end
+        section=nil
     end
-    traitButton("copy",824,16,132,40,"copy")
-    traitText("summary",340,444,730,11)
-    for i,x in ipairs({340,720}) do
-        traitText("cake"..i,x,479,155,14)
-        traitText("chance"..i,x+164,470,186,21)
-        traitText("odds"..i,x,514,364,11)
+    function u.buildEditor()
+        u.buildEditor=nil
+        for row=1,3 do
+            local y=303+(row-1)*43
+            traitButton("focus"..row,340,y,100,37,"focus",row)
+            for col=1,4 do
+                traitButton("slot"..row..col,446+(col-1)*160,y,154,37,"slot",{row,col})
+            end
+        end
+        traitButton("copy",824,16,132,40,"copy")
+        traitText("summary",340,444,730,11)
+        for i,x in ipairs({340,720}) do
+            traitText("cake"..i,x,479,155,14)
+            traitText("chance"..i,x+164,470,186,21)
+            traitText("odds"..i,x,514,364,11)
+        end
+        traitButton("clean",340,554,176,42,"clean")
+        traitButton("mutation",522,554,176,42,"mutation")
+        traitButton("recommend",704,554,226,42,"recommend")
+        traitButton("register",936,554,144,42,"register")
+        section=nil
     end
-    traitButton("clean",340,554,176,42,"clean")
-    traitButton("mutation",522,554,176,42,"mutation")
-    traitButton("recommend",704,554,226,42,"recommend")
-    traitButton("register",936,554,144,42,"register")
-    section=u.tree
-    TreeView.build(u,label,button,image,rect)
+    function u.buildTree()
+        u.buildTree=nil
+        section=u.tree
+        TreeView.build(u,label,button,image,rect)
+        section=nil
+    end
     return u
 end
 
 local function put(key,text,style,hide)
     local item=ui.widgets[key]
-    local token=tostring(text).."|"..tostring(style).."|"..tostring(hide)
-    if token==item.token then return end
-    item.token=token
     if item.button then
-        item.hidden=hide
-        item.button:SetVisibility(hide and 1 or 0)
-        item.button:SetBackgroundColor(colors[style or "button"])
-    else paint(item.label,style or "ink") end
-    setText(item.label,text)
+        hide=hide==true
+        if item.hidden~=hide then
+            item.hidden=hide
+            item.button:SetVisibility(hide and 1 or 0)
+        end
+        if hide then return end
+        style=style or "button"
+        if style~=item.style then item.button:SetBackgroundColor(colors[style]) end
+    else
+        style=style or "ink"
+        if style~=item.style then paint(item.label,style) end
+    end
+    item.style=style
+    if item.text~=text then
+        setText(item.label,text)
+        item.text=text
+    end
 end
 
 local function picture(key,id)
@@ -242,6 +266,10 @@ local function tooltip(key,skill)
     item.tip=skill
     local text=skill and (skill.name.."  ·  "..groups[skill.group].."\n"..skill.desc) or ""
     pcall(function() item.button:SetToolTipText(FText(text)) end)
+end
+
+function Panel.scanProgress(s)
+    put("scan",s.scan and ("중단   "..math.floor(100*s.scan.next/s.scan.total).."%") or "팰 상자에서 추가")
 end
 
 local function updateList(s,current)
@@ -288,7 +316,7 @@ local function updateList(s,current)
         put("male"..i,"수",C.has(s.owned,id,1) and "active" or "button",not id)
         put("female"..i,"암",C.has(s.owned,id,2) and "active" or "button",not id)
     end
-    put("scan",s.scan and ("중단   "..math.floor(100*s.scan.next/s.scan.total).."%") or "팰 상자에서 추가")
+    Panel.scanProgress(s)
     put("reset",editing and rows[e.focus].." 비우기" or s.confirm and "지우기 확인" or "표시 지우기")
     put("help1",editing and "목록에서 추가하고 슬롯을 눌러 빼세요" or "수 · 암 버튼으로 보유 성별을 표시하세요","muted")
     put("help2",editing and "효과는 마우스를 올려 확인하세요" or "표시는 현재 게임 세션에만 유지됩니다","muted")
@@ -406,11 +434,17 @@ end
 
 function Panel.update(s)
     local tree=s.tab==3
+    if tree then
+        if ui.buildTree then ui.buildTree() end
+    elseif ui.buildNormal then ui.buildNormal() end
+    if (s.tab==4 or s.treeEdit) and ui.buildSkills then ui.buildSkills() end
+    if s.tab==4 and ui.buildEditor then ui.buildEditor() end
+    ui.visible=nil
     if ui.inTree~=tree then
         ui.inTree=tree
         hideSection(tree and ui.normal or ui.tree)
         for _,line in ipairs(ui.normal.lines) do line:SetVisibility(tree and 1 or 3) end
-        if not tree then
+        if not tree and ui.forks then
             for _,lines in ipairs(ui.forks) do
                 for _,line in ipairs(lines) do line:SetVisibility(1) end
                 lines.show=false
@@ -565,7 +599,7 @@ function Panel.poll(s)
     if ui.cursor and ui.frame%4==1 and not ui.player.bShowMouseCursor then
         ui.player.bShowMouseCursor=true
     end
-    loadPicture()
+    if next(ui.pending) and (not s.scan or ui.frame%2==0) then loadPicture() end
     if ui.frame%3==1 then
         local query=ui.search:GetText():ToString()
         if query~=s.query then return "search",query end
@@ -575,14 +609,39 @@ function Panel.poll(s)
         local ok,px,py,sx,sy=pcall(pointer)
         if ok then x,y,scaledX,scaledY=px,py,sx,sy else ui.layout=nil end
     end
-    for _,b in ipairs(ui.buttons) do
-        if not b.hidden and b.action~="noop" and (b.down or not x or nearButton(b,x,y) or
-            (ui.dpi~=1 and nearButton(b,scaledX,scaledY))) then
-            local down=b.button:IsPressed()
-            local clicked=b.down and not down and b.button:IsHovered()
-            b.down=down
-            if clicked then return b.action,b.value end
-        else b.down=false end
+    -- Never lose a release after the pointer leaves the original button.
+    local held=ui.held
+    if held then
+        if not held.hidden and held.button:IsPressed() then return end
+        ui.held=nil
+        if not held.hidden and held.button:IsHovered() then return held.action,held.value end
+    end
+    if not ui.visible then
+        local list={}
+        for _,b in ipairs(ui.buttons) do
+            if not b.hidden and b.action~="noop" then list[#list+1]=b end
+        end
+        ui.visible,ui.lastX=list,nil
+    end
+    local candidates=ui.visible
+    if x then
+        if x~=ui.lastX or y~=ui.lastY or scaledX~=ui.lastSX or scaledY~=ui.lastSY then
+            ui.lastX,ui.lastY,ui.lastSX,ui.lastSY=x,y,scaledX,scaledY
+            local nearby=ui.nearby or {}
+            local count=0
+            for _,b in ipairs(ui.visible) do
+                if nearButton(b,x,y) or (ui.dpi~=1 and nearButton(b,scaledX,scaledY)) then
+                    count=count+1
+                    nearby[count]=b
+                end
+            end
+            for i=count+1,#nearby do nearby[i]=nil end
+            ui.nearby=nearby
+        end
+        candidates=ui.nearby
+    end
+    for _,b in ipairs(candidates) do
+        if b.button:IsPressed() then ui.held=b return end
     end
 end
 return Panel

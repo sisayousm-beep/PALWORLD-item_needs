@@ -20,6 +20,25 @@ for child,list in ipairs(Data.parents) do
     end
 end
 
+-- Stream valid orientations. Search and ranking do not need display rows
+-- or the ownership sort used by the parent browser.
+function C.eachPair(target,visit)
+    for _,code in ipairs(Data.parents[target]) do
+        local m,f=unpackPair(code)
+        if visit(m,f) then return true end
+        if code>0 and m~=f and visit(f,m) then return true end
+    end
+end
+
+function C.recipeInfo(target)
+    local list=Data.parents[target]
+    if #list==1 then
+        local a,b=unpackPair(list[1])
+        return 1,a==target and b==target
+    end
+    return #list,false
+end
+
 function C.child(m,f)
     return lookup[m] and lookup[m][f]
 end

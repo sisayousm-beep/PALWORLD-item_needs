@@ -76,12 +76,12 @@ end
 box[#box+1]={id=state.f,sex=1,skills={a,b},slot=81}
 box[#box+1]={id=state.m,sex=2,skills={},slot=82}
 E.replaceBox(e,box)
-act("recommend") M.tick(state) assert(e.job)
+act("recommend") assert(e.job)
 act("tab",2) assert(not e.job)
 act("tab",4) act("recommend")
 local ticks=0
 while e.job do M.tick(state) ticks=ticks+1 assert(ticks<100) end
-assert(ticks>20 and #e.best==5)
+assert(ticks==1 and #e.best==5)
 assert(e.selected[1].slot==12 and e.selected[2].slot==74)
 eq(e.result[1].direct,.6)
 act("recommend") assert(e.index==2)
@@ -89,4 +89,38 @@ act("parent",1) assert(e.selected[1] and not e.best)
 local p=e.selected[1]
 act("slot",{1,1})
 assert(not e.selected[1] and #p.skills==#e.lists[1]+1)
+-- A larger scan must still be cancellable after starting the compact index.
+for i=83,600 do box[i]={id=state.m,sex=1,slot=i,skills={a}} end
+E.replaceBox(e,box)
+act("recommend") M.tick(state) assert(e.job)
+act("tab",2) assert(not e.job)
 print("PASS: edit limits, caching, targeting, 1600 pairs across "..ticks.." ticks, ranked slots and cancellation")
+
+
+-- Compare compacted candidates to all individual pairings, including ties.
+local profiles={}
+for i=1,160 do
+    local skillSet=({{a,c},{d},{a,b},{b,a},{skill},{},{a},{c,d},{high,c}})[(i%9)+1]
+    profiles[i]={id=C.ids.anubis,sex=(i%2)+1,slot=i,skills=skillSet}
+end
+E.replaceBox(e,profiles)
+e.pair={c=C.ids.anubis}
+state.tab=4
+for _,wanted in ipairs({{},{a},{a,b,c,d},{c,high,skill}}) do
+    e.lists[3]=wanted
+    e.best,e.index=nil,nil
+    act("recommend")
+    while e.job do M.tick(state) end
+    local scores={}
+    for i=2,160,2 do
+        for j=1,159,2 do
+            local pool,seen=T.union(profiles[i].skills,profiles[j].skills)
+            local missing=0
+            for _,k in ipairs(wanted) do if not seen[k] then missing=missing+1 end end
+            scores[#scores+1]=(missing*10+#pool)*1e9+i*30000+j
+        end
+    end
+    table.sort(scores)
+    for i=1,5 do assert(scores[i]==e.best[i].score) end
+end
+print("PASS: top five match exhaustive ranking for 25600 comparisons")

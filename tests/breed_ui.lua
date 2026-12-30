@@ -88,7 +88,9 @@ function LoadAsset(path)
 end
 local nativeCount=0
 local guarded=false
+local layout,pressCalls=nil,0
 function StaticFindObject(path)
+    if layout and path:find("WidgetLayoutLibrary") then return layout end
     if path:find("PalUIUtility") then return {IsValid=valid,SetEnableCommonUIInput=function(_,p,flag,on)
         assert(flag:ToString()=="PalBreedPlanner") guarded=not on end} end
     if path:find("^/Game/") then nativeCount=nativeCount+1 return end
@@ -102,7 +104,7 @@ function StaticConstructObject(kind,outer)
         SetToolTipText=ignore,SetBrushColor=ignore,SetVisibility=function(self,n) self.visibility=n end,
         SetContent=function(self,t) self.label=t end,SetText=function(self,t) self.text=t end,
         GetText=function(self) return FName(self.text or "") end,SetHintText=function(self,t) self.hint=t end,
-        IsPressed=function(self) return self.down end,IsHovered=valid,
+        IsPressed=function(self) pressCalls=pressCalls+1 return self.down end,IsHovered=valid,
         AddChildToCanvas=function(self,item) return {SetAnchors=ignore,SetPosition=function(_,p) item.pos=p end,
             SetSize=function(_,v) item.size=v end} end,
         AddToViewport=function(self) assert(not attached) attached=self end,
@@ -143,6 +145,7 @@ binds[0x79]() assert(not attached)
 world=true me.bShowMouseCursor=true binds[0x79]() assert(not attached)
 me.bShowMouseCursor=false binds[0x79]()
 assert(attached and guarded and locks==1 and me.bShowMouseCursor)
+assert(#objects<210) -- no tree and editor on first open
 advance(40)
 local loads=nativeCount
 advance(200)
@@ -211,6 +214,40 @@ click("완료 취소") has("완료 2 / 3")
 click("목표 비우기") search("빙제") atPos(12,144) has("부족한 패시브   빙제")
 click("팰 선택") click("자식 예측")
 binds[0x1B]() advance(4) assert(not attached and not guarded)
+-- Exercise the fast pointer path, including a first open on the tree tab.
+local mouse={X=620,Y=33}
+layout={GetViewportSize=function() return {X=1104,Y=660} end,
+    GetViewportScale=function() return 1 end,GetMousePositionOnViewport=function() return mouse end}
+binds[0x79]()
+atPos(578,16)
+assert(attached)
+binds[0x79]() binds[0x79]()
+has("패시브 선택")
+mouse.X,mouse.Y=10,10
+advance(25)
+pressCalls=0 advance(400) assert(pressCalls==0)
+mouse.X,mouse.Y=365,30
+advance(20) assert(pressCalls==20)
+atPos(340,16) has("부모 조합")
+binds[0x1B]() advance(4)
+assert(not attached and not guarded)
+local empty={IsValid=valid,GetHandle=ignore}
+local busy=slot("FoxMage",1,{"Rare"})
+box.SlotNumInPage=1500
+for _,full in ipairs({false,true}) do
+    box.GetSlotBySlotIndex=function() return full and busy or empty end
+    local scan=Live.start(me)
+    local ticks,peak=0,0
+    repeat
+        local before=scan.next
+        local done=Live.advance(me,scan)
+        ticks=ticks+1
+        peak=math.max(peak,scan.next-before)
+    until done
+    assert(scan.count==(full and 1500 or 0))
+    if full then assert(peak<=8) else assert(ticks<80 and peak<=36) end
+end
+print("PASS: lazy first build, pointer, tree reopen, idle, sparse and dense scan budgets")
 print("PASS: tree cards, automatic Palbox import, donor counts, drill-down, checklist and missing traits")
 print("PASS: per-slot traits, import errors, recommendations, filters, cake UI, icon retry/cache")
 print("PASS: F10, cursor, Esc, idle icon queue, search, stock, tabs, session")

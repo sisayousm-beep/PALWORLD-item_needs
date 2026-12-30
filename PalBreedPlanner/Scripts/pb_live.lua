@@ -19,7 +19,7 @@ function Live.start(player)
     local size=box.SlotNumInPage
     local pages=box:GetPageNum()
     assert(type(size)=="number" and size>0 and pages>0 and size*pages<=20000)
-    return {next=0,total=size*pages,found={},profiles={},count=0,skipped=0}
+    return {next=0,total=size*pages,found={},profiles={},keys={},count=0,skipped=0}
 end
 
 local function passives(param)
@@ -43,15 +43,19 @@ local function passives(param)
     if #ids<=4 then return ids end
 end
 
-local function slotValue(box,i)
+local function slotValue(box,i,keys)
     local slot=box:GetSlotBySlotIndex(i)
     if not valid(slot) then return nil end
     local handle=slot:GetHandle()
     if not valid(handle) then return false end
     local param=handle:TryGetIndividualParameter()
     if not valid(param) then return nil end
-    local key=param:GetCharacterID():ToString():lower():gsub("^boss_",""):gsub("^rare_","")
-    local id=C.ids[key]
+    local key=param:GetCharacterID():ToString()
+    local id=keys[key]
+    if not id then
+        id=C.ids[key:lower():gsub("^boss_",""):gsub("^rare_","")]
+        keys[key]=id
+    end
     local sex=param:GetGenderType()
     if id and (sex==1 or sex==2) then
         local ok,skills=pcall(passives,param)
@@ -62,9 +66,15 @@ end
 function Live.advance(player,scan)
     local box=player:GetPalPlayerState():GetPalStorage()
     assert(valid(box))
-    local stop=math.min(scan.next+12,scan.total)
-    for i=scan.next,stop-1 do
-        local ok,id,sex,skills=pcall(slotValue,box,i)
+    -- Empty slots use two cheap lookups. Limit full parameter reads and
+    -- stop early when the game thread spends too long on native calls.
+    local first,occupied=scan.next,0
+    local stop=math.min(first+(scan.batch or 12),scan.total)
+    local clock=os and os.clock
+    local deadline=clock and clock()+.0015
+    for i=first,stop-1 do
+        local ok,id,sex,skills=pcall(slotValue,box,i,scan.keys)
+        if id~=false then occupied=occupied+1 end
         if not ok or id==nil then scan.skipped=scan.skipped+1
         elseif id then
             scan.found[id]=(scan.found[id] or 0)|sex
@@ -73,9 +83,11 @@ function Live.advance(player,scan)
                 scan.profiles[#scan.profiles+1]={id=id,sex=sex,slot=i+1,skills=skills}
             end
         end
+        scan.next=i+1
+        if occupied>=8 or (deadline and (i-first)%4==3 and clock()>=deadline) then break end
     end
-    scan.next=stop
-    return stop==scan.total
+    scan.batch=occupied<3 and 36 or 12
+    return scan.next==scan.total
 end
 
 local function texture(path)

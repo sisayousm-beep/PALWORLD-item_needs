@@ -39,7 +39,8 @@ local function tick()
     if a=="close" then close() return end
     if a then M.act(state,a,v,player) end
     local changed=M.tick(state,player)
-    if a or changed then Panel.update(state) end
+    if not a and changed=="scan" then Panel.scanProgress(state)
+    elseif a or changed then Panel.update(state) end
 end
 local function safe(fn)
     local ok,err=pcall(fn)
@@ -63,4 +64,4 @@ else
         return false
     end)
 end
-log("0.3.0 loaded. F10 calculator / Esc close")
+log("0.3.1 loaded. F10 calculator / Esc close")

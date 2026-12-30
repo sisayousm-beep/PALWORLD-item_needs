@@ -1,6 +1,10 @@
 local R=require("pb_route")
 local Tree={}
 
+function Tree.invalidate(s)
+    s.plan,s.routeMemo,s.donors=nil,nil,nil
+end
+
 function Tree.resume(s)
     local ok,plan,msg=coroutine.resume(s.job)
     if not ok then
@@ -11,6 +15,11 @@ function Tree.resume(s)
         s.generation=plan
     else
         s.plan,s.problem,s.job=plan,msg,nil
+        if plan then
+            local recent=s.routeMemo.recent
+            table.insert(recent,1,{key=s.planKey,plan=plan})
+            recent[7]=nil
+        end
     end
     return true
 end
@@ -18,19 +27,39 @@ end
 function Tree.start(s)
     local goal=s.editor.lists[3]
     local key=s.goal.."/"..table.concat(goal,",")
+    if not s.routeMemo or s.routeMemo.box~=s.editor.box then
+        Tree.invalidate(s)
+        s.routeMemo={box=s.editor.box,recent={},inputs={}}
+    end
+    local memo=s.routeMemo
     if s.plan and s.planKey==key then return end
     s.planKey,s.plan,s.generation=key,nil,0
-    s.job=coroutine.create(function()
-        local inputs=R.inputs(s.editor,s.owned,s.manual)
-        local counts={}
-        for i,p in ipairs(inputs) do
-            for _,id in ipairs(p.skills) do counts[id]=(counts[id] or 0)+1 end
-            if i%500==0 then coroutine.yield(0) end
+    for i,entry in ipairs(memo.recent) do
+        if entry.key==key then
+            table.remove(memo.recent,i)
+            table.insert(memo.recent,1,entry)
+            s.plan=entry.plan
+            return
         end
-        s.donors=counts
+    end
+    s.job=coroutine.create(function()
+        local mode=#goal==0 and 1 or 2
+        local inputs=memo.inputs[mode]
+        if not inputs then
+            inputs=R.inputs(s.editor,s.owned,s.manual)
+            memo.inputs[mode]=inputs
+        end
+        if not s.donors then
+            local counts={}
+            for i,p in ipairs(inputs) do
+                for _,id in ipairs(p.skills) do counts[id]=(counts[id] or 0)+1 end
+                if i%500==0 then coroutine.yield(0) end
+            end
+            s.donors=counts
+        end
         return R.solve(inputs,s.goal,goal,coroutine.yield)
     end)
-    Tree.resume(s)
+    if not s.scan then Tree.resume(s) end
 end
 
 function Tree.nodes(plan)
@@ -90,7 +119,7 @@ function Tree.register(s)
     local skills={table.unpack(e.lists[sex])}
     table.sort(skills)
     local key=id.."/"..sex.."/"..table.concat(skills,",")
-    s.plan=nil
+    Tree.invalidate(s)
     for i,p in ipairs(s.manual) do
         if p.key==key then
             table.remove(s.manual,i)

@@ -83,6 +83,86 @@ local function better(a,b)
     return not b or a.cost<b.cost or (a.cost==b.cost and a.extra<b.extra)
 end
 
+-- In large boxes most of the Cartesian product never contributes to
+-- the requested species. Try the final recipes backwards, but only accept
+-- a witness that attains a proven lower bound on both cost and extras.
+-- A two-generation tree needs three leaves, or four if no three owned
+-- trait masks cover the goal. Fall through to BFS on a miss or budget cap.
+local function fastSecond(parents,target,full,spend)
+    local masks,subsets,floor={},0,math.huge
+    for sex=1,2 do
+        for _,group in pairs(parents[sex]) do
+            for mask,p in pairs(group) do
+                masks[mask]=true
+                subsets=subsets|covered[mask]
+                floor=math.min(floor,p.extra)
+            end
+        end
+    end
+    local needBoth=true
+    for a in pairs(masks) do
+        for b in pairs(masks) do
+            if subsets&(1<<(full&~(a|b)))~=0 then needBoth=false break end
+        end
+        if not needBoth then break end
+    end
+    local possible=0
+    for a in pairs(masks) do
+        for b in pairs(masks) do possible=possible|(1<<(a|b)) end
+    end
+    local memo,remaining={},5400
+    local function charge()
+        remaining=remaining-1
+        spend(1)
+        return remaining<=0
+    end
+    local function children(id)
+        if memo[id] then return memo[id] end
+        local out,missing={},possible
+        memo[id]=out
+        C.eachPair(id,function(m,f)
+            if charge() then return true end
+            local ms,fs=parents[1][m],parents[2][f]
+            if not ms or not fs then return end
+            for _,a in pairs(ms) do
+                if a.extra==floor then
+                    for _,b in pairs(fs) do
+                        if charge() then return true end
+                        local mask=a.mask|b.mask
+                        if b.extra==floor and not out[mask] then
+                            out[mask]={id=id,mask=mask,a=a,b=b,gen=1,cost=1,extra=2*floor}
+                            missing=missing&~covered[mask]
+                            if missing==0 then return true end
+                        end
+                    end
+                end
+            end
+        end)
+        return out
+    end
+    local result
+    local function join(ms,fs)
+        if not ms or not fs then return end
+        for _,a in pairs(ms) do
+            for _,b in pairs(fs) do
+                if charge() then return true end
+                if a.mask|b.mask==full and a.extra+b.extra==(needBoth and 4 or 3)*floor then
+                    result={id=target,mask=full,a=a,b=b,gen=2,cost=needBoth and 3 or 2,extra=a.extra+b.extra}
+                    return true
+                end
+            end
+        end
+    end
+    C.eachPair(target,function(m,f)
+        if remaining<=0 then return true end
+        if needBoth then return join(children(m),children(f)) end
+        local ms,fs=parents[1][m],parents[2][f]
+        if ms and join(ms,children(f)) then return true end
+        if fs and join(children(m),fs) then return true end
+    end)
+    return result
+end
+
 function R.solve(profiles,target,goal,yieldWork)
     local full=(1<<#goal)-1
     local bits,available={},0
@@ -102,12 +182,15 @@ function R.solve(profiles,target,goal,yieldWork)
         for _,id in ipairs(p.skills) do
             if bits[id] then mask=mask|bits[id] else extra=extra+1 end
         end
-        local state={id=p.id,mask=mask,source=p,gen=0,cost=0,extra=extra}
-        if p.id==target and mask==full and better(state,already) then already=state end
-        if not C.pals[p.id].blocked then
-            available=available|mask
-            local group=parents[p.sex][p.id]
-            if not group or better(state,group[mask]) then add(p.sex,state) end
+        local group=parents[p.sex][p.id]
+        local old=group and group[mask]
+        if not old or extra<old.extra then
+            local state={id=p.id,mask=mask,source=p,gen=0,cost=0,extra=extra}
+            if p.id==target and mask==full and better(state,already) then already=state end
+            if not C.pals[p.id].blocked then
+                available=available|mask
+                add(p.sex,state)
+            end
         end
         if yieldWork and i%300==0 then yieldWork(0) end
     end
@@ -122,10 +205,10 @@ function R.solve(profiles,target,goal,yieldWork)
         return nil,"부족한 패시브   "..table.concat(names," · ")
     end
     if not next(parents[1]) or not next(parents[2]) then return nil,"시작할 수컷과 암컷이 모두 필요합니다." end
-    local recipes=C.parents(target,{})
-    if #recipes==0 then return nil,"일반 교배 조합이 없는 팰입니다." end
+    local count,selfOnly=C.recipeInfo(target)
+    if count==0 then return nil,"일반 교배 조합이 없는 팰입니다." end
     -- A self-only recipe cannot introduce the species or import outside traits.
-    if #recipes==1 and recipes[1].m==target and recipes[1].f==target then
+    if selfOnly then
         local localMask=0
         for sex=1,2 do
             local group=parents[sex][target]
@@ -151,19 +234,23 @@ function R.solve(profiles,target,goal,yieldWork)
             for _,a in pairs(ms) do
                 for _,b in pairs(fs) do
                     if a.mask|b.mask==full then
-                        local p={id=target,gen=gen,mask=full,a=a,b=b,cost=a.cost+b.cost+1,extra=a.extra+b.extra}
-                        if better(p,best) then best=p end
+                        local cost,extra=a.cost+b.cost+1,a.extra+b.extra
+                        if not best or cost<best.cost or (cost==best.cost and extra<best.extra) then
+                            best={id=target,gen=gen,mask=full,a=a,b=b,cost=cost,extra=extra}
+                            if cost==gen and extra==0 then return true end
+                        end
                     end
                     spend(gen)
                 end
             end
         end
-        for _,r in ipairs(recipes) do
-            check(r.m,r.f)
-            if not r.fixed and r.m~=r.f then check(r.f,r.m) end
-        end
+        C.eachPair(target,check)
         if best then return finish(best,goal) end
 
+        if gen==1 and #profiles>=64 then
+            local second=fastSecond(parents,target,full,spend)
+            if second then return finish(second,goal) end
+        end
         local active={{},{}}
         local newFemales={}
         for sex=1,2 do

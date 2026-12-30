@@ -87,10 +87,16 @@ local sample2={pal(id.kirin,1,1,a),pal(id.snowpeafowl,2,5,b),pal(id.volcanodrago
     pal(id.volcanicmonster_ice,2,13,d)}
 local n=0
 for _,start in ipairs({sample,sample2,split}) do
+    -- The same reachable states on either side of the large-box shortcut.
+    local expanded={}
+    for i=1,72 do expanded[i]=start[(i-1)%#start+1] end
     for target,min in pairs(brute(start)) do
         local tree=R.solve(start,target,goal)
         verify(tree,start,target,goal)
         assert(tree.root.gen==min)
+        local large=R.solve(expanded,target,goal)
+        verify(large,start,target,goal)
+        assert(large.root.gen==min)
         n=n+1
     end
 end
@@ -151,5 +157,22 @@ end
 local slices=0
 local full=R.solve(big,id.anubis,goal,function() slices=slices+1 end)
 verify(full,big,id.anubis,goal)
-assert(full.root.gen==2 and slices>0)
+assert(full.root.gen==2 and slices>0 and slices<15)
 print("PASS: dense box",#big,"profiles",slices,"yields")
+
+
+s=M.new()
+E.replaceBox(s.editor,big)
+for _,v in ipairs(big) do s.owned[v.id]=3 end
+s.editor.lists[3]={a,b,c,d}
+act("tab",3) wait()
+local original=s.plan
+act("pick",id.catmage_fire) wait()
+act("pick",id.anubis)
+assert(not s.job and original==s.plan and s.plan)
+act("male",id.foxmage)
+assert(not s.plan and s.job)
+wait() assert(s.plan and s.plan~=original)
+act("reset") act("reset")
+assert(not s.plan and not s.job and s.problem and not next(s.donors))
+print("PASS: cache hit and invalidation after toggling ownership and reset")

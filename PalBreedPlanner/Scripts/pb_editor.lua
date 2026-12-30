@@ -31,6 +31,7 @@ end
 function E.replaceBox(e,profiles)
     cancel(e)
     e.box={{},{}}
+    e.candidates={}
     for _,p in ipairs(profiles) do
         local group=e.box[p.sex]
         group[p.id]=group[p.id] or {}
@@ -55,32 +56,58 @@ end
 -- Rank by distinct requested skills covered, then by fewer unwanted
 -- skills. For a complete set this maximizes direct odds for both cakes.
 local function rank(e)
-    local best,steps={},0
-    local target,goal=e.pair.c,e.lists[3]
-    for m,ms in pairs(e.box[1]) do
-        for f,fs in pairs(e.box[2]) do
-            steps=steps+1
-            if steps>=512 then steps=0 coroutine.yield() end
-            if C.child(m,f)==target then
-                for _,a in ipairs(ms) do
-                    for _,b in ipairs(fs) do
-                        steps=steps+8
-                        if steps>=512 then steps=0 coroutine.yield() end
-                        local list,seen=T.union(a.skills,b.skills)
-                        local missing=0
-                        for _,id in ipairs(goal) do if not seen[id] then missing=missing+1 end end
-                        local score=(missing*10+#list)*1e9+a.slot*30000+b.slot
-                        if #best<5 or score<best[5].score then
-                            local i=1
-                            while best[i] and best[i].score<score do i=i+1 end
-                            table.insert(best,i,{a,b,score=score})
-                            best[6]=nil
-                        end
+    local best,work={},0
+    local goal={}
+    for _,id in ipairs(e.lists[3]) do goal[id]=true end
+    -- Keep all slots for manual browsing. Only the first five equivalent
+    -- slots can place in a top-five ranking, with slot number as tie-break.
+    local function candidates(group)
+        if #group<=5 then return group end
+        if e.candidates[group] then return e.candidates[group] end
+        local counts,out={},{}
+        for _,p in ipairs(group) do
+            local key=table.concat(p.skills,",")
+            counts[key]=(counts[key] or 0)+1
+            if counts[key]<=5 then out[#out+1]=p end
+            work=work+1
+            if work>=400 then work=0 coroutine.yield() end
+        end
+        e.candidates[group]=out
+        return out
+    end
+    local seen={}
+    C.eachPair(e.pair.c,function(m,f)
+        local ms,fs=e.box[1][m],e.box[2][f]
+        work=work+1
+        if work>=400 then work=0 coroutine.yield() end
+        if not ms or not fs then return end
+        fs=candidates(fs)
+        for _,a in ipairs(candidates(ms)) do
+            local missing=#e.lists[3]
+            for _,id in ipairs(a.skills) do
+                seen[id]=a
+                if goal[id] then missing=missing-1 end
+            end
+            for _,b in ipairs(fs) do
+                local left,n=missing,#a.skills
+                for _,id in ipairs(b.skills) do
+                    if seen[id]~=a then
+                        n=n+1
+                        if goal[id] then left=left-1 end
                     end
                 end
+                local score=(left*10+n)*1e9+a.slot*30000+b.slot
+                if #best<5 or score<best[5].score then
+                    local i=1
+                    while best[i] and best[i].score<score do i=i+1 end
+                    table.insert(best,i,{a,b,score=score})
+                    best[6]=nil
+                end
+                work=work+1
+                if work>=400 then work=0 coroutine.yield() end
             end
         end
-    end
+    end)
     return best
 end
 
