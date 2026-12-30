@@ -1,3 +1,4 @@
+local T=require("pb_traits")
 local C=require("pb_calc")
 local Live={}
 local function valid(obj) return obj and obj:IsValid() end
@@ -18,7 +19,28 @@ function Live.start(player)
     local size=box.SlotNumInPage
     local pages=box:GetPageNum()
     assert(type(size)=="number" and size>0 and pages>0 and size*pages<=20000)
-    return {next=0,total=size*pages,found={},count=0,skipped=0}
+    return {next=0,total=size*pages,found={},profiles={},count=0,skipped=0}
+end
+
+local function passives(param)
+    local raw=param:GetPassiveSkillList()
+    local ids,seen={},{}
+    local function add(name)
+        local key=type(name)=="string" and name or name:ToString()
+        key=key:lower()
+        if key=="none" then return end
+        local id=assert(T.ids[key])
+        if not seen[id] then
+            ids[#ids+1]=id
+            seen[id]=true
+        end
+    end
+    if type(raw)=="table" and not raw.ForEach then
+        for _,name in ipairs(raw) do add(name) end
+    else
+        raw:ForEach(function(_,v) add(v:get()) end)
+    end
+    if #ids<=4 then return ids end
 end
 
 local function slotValue(box,i)
@@ -31,7 +53,10 @@ local function slotValue(box,i)
     local key=param:GetCharacterID():ToString():lower():gsub("^boss_",""):gsub("^rare_","")
     local id=C.ids[key]
     local sex=param:GetGenderType()
-    if id and (sex==1 or sex==2) then return id,sex end
+    if id and (sex==1 or sex==2) then
+        local ok,skills=pcall(passives,param)
+        return id,sex,ok and skills or nil
+    end
 end
 
 function Live.advance(player,scan)
@@ -39,25 +64,43 @@ function Live.advance(player,scan)
     assert(valid(box))
     local stop=math.min(scan.next+12,scan.total)
     for i=scan.next,stop-1 do
-        local ok,id,sex=pcall(slotValue,box,i)
+        local ok,id,sex,skills=pcall(slotValue,box,i)
         if not ok or id==nil then scan.skipped=scan.skipped+1
         elseif id then
             scan.found[id]=(scan.found[id] or 0)|sex
             scan.count=scan.count+1
+            if skills then
+                scan.profiles[#scan.profiles+1]={id=id,sex=sex,slot=i+1,skills=skills}
+            end
         end
     end
     scan.next=stop
     return stop==scan.total
 end
 
-function Live.picture(image,id)
+local function texture(path)
+    local tex=StaticFindObject(path)
+    if valid(tex) then return tex end
+    if type(LoadAsset)~="function" then return end
+    for _,asset in ipairs({path:match("^[^.]+"),path}) do
+        local ok,result=pcall(LoadAsset,asset)
+        if ok and (type(result)=="userdata" or type(result)=="table") and valid(result) then return result end
+        tex=StaticFindObject(path)
+        if valid(tex) then return tex end
+    end
+end
+
+function Live.picture(image,id,cache)
     local key=C.pals[id].key
     local name="T_"..key.."_icon_normal"
     local folder=key:match("^Yakushima") and "Yakushima/" or ""
     local path="/Game/Pal/Texture/PalIcon/Normal/"..folder..name.."."..name
-    local tex=StaticFindObject(path)
-    if not valid(tex) and type(LoadAsset)=="function" then tex=LoadAsset(path) end
-    if not valid(tex) then return false end
+    local tex=cache[id]
+    if not valid(tex) then
+        tex=texture(path)
+        if not valid(tex) then return false end
+        cache[id]=tex
+    end
     image:SetBrushFromTexture(tex,false)
     return true
 end

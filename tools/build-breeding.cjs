@@ -55,3 +55,21 @@ lines.push('}}','')
 const out=path.join(__dirname,'../PalBreedPlanner/Scripts/pb_data.lua')
 fs.writeFileSync(out,lines.join('\n'))
 console.log(pals.length,'species,',parents.flat().length,'recipes,',seen.size,'ordered pairs')
+
+const skills=db.PassiveSkills.filter(p=>p.IsStandardPassiveSkill)
+assert.equal(skills.length,125)
+const mutation=new Set(['MutationPal_Babysitter','MutationPal_Mutant','MutationPal_Immortal','MutationPal_ExplosionResist','RideJumpCount_Increase2'])
+const pools=[0,0,0,0]
+assert.equal(new Set(skills.map(s=>s.InternalName.toLowerCase())).size,skills.length)
+const skillRows=skills.map(t=>{
+  const group=mutation.has(t.InternalName)?3:!t.RandomInheritanceAllowed?0:t.Rank>3?2:1
+  pools[group]++
+  assert(t.LocalizedNames.ko && t.LocalizedDescriptions?.ko && t.Name)
+  if(group===1 || group===2) assert.equal(t.RandomInheritanceWeight,group===1?100:5)
+  const desc=(t.LocalizedDescriptions?.ko||'').replace(/<[^>]*>/g,'').trim()
+  return ' {key='+q(t.InternalName)+',name='+q(t.LocalizedNames.ko)+',en='+q(t.Name)+',group='+group+',rank='+t.Rank+',desc='+q(desc)+'},'
+})
+assert.deepEqual(pools,[35,73,12,5])
+console.log(skills.length,'standard passive skills')
+fs.writeFileSync(path.join(__dirname,'../PalBreedPlanner/Scripts/pb_skills.lua'),
+  ['-- Generated from PalCalc v29. See NOTICE.txt and tools/build-breeding.cjs.','return {',...skillRows,'}',''].join('\n'))

@@ -6,7 +6,7 @@ local function log(message) print("[PalBreedPlanner] "..tostring(message).."\n")
 
 local function close()
     mode,player=nil,nil
-    if state then state.scan=nil end
+    if state then state.scan,state.editor.job=nil,nil end
     pcall(Panel.close)
 end
 local function toggle()
@@ -63,4 +63,4 @@ else
         return false
     end)
 end
-log("0.1.0 loaded. F10 calculator / Esc close")
+log("0.2.0 loaded. F10 calculator / Esc close")

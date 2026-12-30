@@ -6,12 +6,15 @@ local function ignore() end
 function FName(s) return {ToString=function() return s end} end
 function FText(s) return s end
 
-local function slot(key,sex)
+local function slot(key,sex,skills)
     local param={IsValid=valid,GetCharacterID=function() return FName(key) end,GetGenderType=function() return sex end}
+    param.GetPassiveSkillList=function() return skills end
     local handle={IsValid=valid,TryGetIndividualParameter=function() return param end}
     return {IsValid=valid,GetHandle=function() return handle end}
 end
-local slots={[0]=slot("BOSS_FoxMage",1),[12]=slot("CatMage",2),[15]=slot("Unknown",1)}
+local slots={[0]=slot("BOSS_FoxMage",1,{ForEach=function(_,visit)
+    for i,name in ipairs({"Rare","Legend","Rare"}) do visit(i,{get=function() return FName(name) end}) end
+end}),[12]=slot("CatMage",2,{"CraftSpeed_up2"}),[15]=slot("Unknown",1)}
 local box={IsValid=valid,SlotNumInPage=16,GetPageNum=function() return 1 end,
     GetSlotBySlotIndex=function(_,i) return slots[i] or {IsValid=valid,GetHandle=ignore} end}
 local state={IsValid=valid,GetPalStorage=function() return box end}
@@ -32,6 +35,14 @@ M.act(s,"scan",nil,me)
 assert(s.scan and not M.tick(s,me) and s.scan.next==12)
 assert(M.tick(s,me) and not s.scan and s.owned[id.foxmage]==1 and s.owned[id.catmage]==2)
 assert(s.owned[id.sheepball]==1)
+assert(#s.editor.box[1][id.foxmage][1].skills==2 and s.editor.box[2][id.catmage][1].slot==13)
+slots[9]=slot("FoxMage",1,{"UNSUPPORTED"})
+slots[10]=slot("CatMage",2)
+slots[11]=slot("CatMage",2,{})
+local scan=Live.start(me)
+while not Live.advance(me,scan) do end
+assert(scan.count==5 and #scan.profiles==3 and #scan.profiles[2].skills==0)
+slots[9],slots[10],slots[11]=nil,nil,nil
 M.act(s,"scan",nil,{})
 assert(not s.scan and s.owned[id.sheepball]==1 and s.note)
 M.act(s,"pick",id.catmage_fire)
@@ -63,6 +74,13 @@ assert(not s.job and s.problem)
 print("PASS: box merge, gender filters, swap, history, routes, cancellation, missing data")
 
 local objects,binds,poll,attached,world={},{}
+local successful,attempts,draws=false,0,0
+local texture={IsValid=valid}
+function LoadAsset(path)
+    attempts=attempts+1
+    assert(path:find("/PalIcon/Normal/"))
+    if successful and path:find(".",1,true) then return texture end
+end
 local nativeCount=0
 local guarded=false
 function StaticFindObject(path)
@@ -75,7 +93,8 @@ function FindAllOf() return world and {me} or {} end
 function StaticConstructObject(kind,outer)
     if kind.path=="/Script/UMG.UserWidget" then objects={} end
     local w={path=kind.path,IsValid=valid,Font={},SetColorAndOpacity=ignore,SetBackgroundColor=ignore,
-        SetBrushColor=ignore,SetVisibility=function(self,n) self.visibility=n end,
+        SetBrushFromTexture=function(_,tex) assert(tex==texture) draws=draws+1 end,
+        SetToolTipText=ignore,SetBrushColor=ignore,SetVisibility=function(self,n) self.visibility=n end,
         SetContent=function(self,t) self.label=t end,SetText=function(self,t) self.text=t end,
         GetText=function(self) return FName(self.text or "") end,SetHintText=function(self,t) self.hint=t end,
         IsPressed=function(self) return self.down end,IsHovered=valid,
@@ -119,11 +138,44 @@ has("아누비스의 부모 조합")
 search("없는팰이름") has("검색 결과가 없습니다")
 search("도로롱") click("수") has("보유 1종")
 click("팰 상자에서 추가") advance(3) has("2마리 확인")
-click("자식 예측") click("성별 바꾸기")
+search("캐티위자드")
+for _,w in ipairs(objects) do
+    if w.label and w.visibility~=1 and w.pos.X==12-552 and w.pos.Y==144-330 then
+        w.down=true poll() w.down=false poll() break
+    end
+end
+has("캐티위자드의 부모 조합")
+search("도로롱")
+click("자식 예측")
+successful=true
+click("패시브 유전")
+has("무패시브")
+search("전설") click("전설     ·     유전 전용")
+has("부모에게 없는 목표 1개")
+click("상자에서 부모 추천   ·   직접 유전 기준")
+has("상자 1번") has("상자 13번") has("직접 유전 추천 1 / 1")
+has("부모에게 없는 목표 0개")
+click("목표 모두 포함") has("목표만 남기기")
+click("일반 알") has("돌연변이 조건")
+click("목표 비우기") has("무패시브")
+click("자식 예측") has("도로롱")
+click("성별 바꾸기")
+advance(50)
+assert(draws>0 and attempts>0)
+local before=attempts
+advance(200) assert(before==attempts)
+click("패시브 유전") has("전설     ·     유전 전용")
+click("자식 예측")
 click("교배 경로") advance(60)
 click("부모 찾기")
 binds[0x1B]() advance(4)
 assert(not attached and not me.bShowMouseCursor and not guarded and locks==0)
 binds[0x79]() has("보유 3종") binds[0x79]()
 assert(not attached and locks==0 and not guarded)
+local cache={}
+local im={SetBrushFromTexture=ignore}
+local n=attempts
+assert(Live.picture(im,id.foxmage,cache) and attempts==n+2)
+assert(Live.picture(im,id.foxmage,cache) and attempts==n+2)
+print("PASS: per-slot traits, import errors, recommendations, filters, cake UI, icon retry/cache")
 print("PASS: F10, cursor, Esc, idle icon queue, search, stock, tabs, session")

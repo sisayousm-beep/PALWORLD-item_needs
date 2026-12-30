@@ -1,4 +1,5 @@
-Species identifiers, names, gender ratios and pairing data adapted from PalCalc v29
+Species identifiers, names, gender ratios, pairing data and passive skill data
+(names, descriptions, ranks and inheritance weights) adapted from PalCalc v29
 https://github.com/tylercamp/palcalc/tree/04cd12622d9150ab80f1556cafcfdef898ddec17/PalCalc.Model
 
 Copyright 2024, Tyler Camp

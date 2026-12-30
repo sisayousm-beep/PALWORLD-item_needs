@@ -1,3 +1,5 @@
+local T=require("pb_traits")
+local tabs={"부모 찾기","자식 예측","교배 경로","패시브 유전"}
 local C,M,Live=require("pb_calc"),require("pb_model"),require("pb_live")
 local Panel={}
 local ui
@@ -26,7 +28,7 @@ local function build(player)
     host.WidgetTree=tree
     local root=make("CanvasPanel",tree)
     tree.RootWidget=root
-    local u={host=host,player=player,widgets={},buttons={},pending={},images={},frame=0}
+    local u={host=host,player=player,widgets={},buttons={},pending={},images={},cache={},hits=0,misses=0,frame=0}
     local function place(w,x,y,width,height)
         local slot=root:AddChildToCanvas(w)
         local center={X=.5,Y=.5}
@@ -72,7 +74,7 @@ local function build(player)
 
     rect(0,0,1104,660,"base")
     rect(0,0,316,660,"side")
-    label(nil,18,15,180,18,"ink","교배 계산기")
+    label("leftTitle",18,15,180,18,"ink","교배 계산기")
     label("owned",188,22,116,11,"mint")
     u.search=make("EditableTextBox",tree)
     u.search:SetHintText(FText("팰 이름 또는 도감 번호 검색"))
@@ -95,11 +97,11 @@ local function build(player)
     rect(16,542,284,1,"line")
     button("scan",16,554,178,36,"","scan")
     button("reset",198,554,102,36,"표시 지우기","reset")
-    label(nil,16,602,292,11,"muted","수 · 암 버튼으로 보유 성별을 표시하세요")
-    label(nil,16,628,288,10,"muted","표시는 현재 게임 세션에만 유지됩니다")
+    label("help1",16,602,292,11,"muted","수 · 암 버튼으로 보유 성별을 표시하세요")
+    label("help2",16,628,288,10,"muted","표시는 현재 게임 세션에만 유지됩니다")
 
-    for i,title in ipairs({"부모 찾기","자식 예측","교배 경로"}) do
-        button("tab"..i,340+(i-1)*144,16,140,40,title,"tab",i)
+    for i,title in ipairs(tabs) do
+        button("tab"..i,340+(i-1)*119,16,114,40,title,"tab",i)
     end
     button("back",824,16,132,40,"이전 목표","back")
     button("close",964,16,116,40,"닫기   Esc","close")
@@ -141,6 +143,35 @@ local function build(player)
     label("page",955,582,72,12,"muted")
     button("next",1032,574,48,36,"›","page",1)
     label("note",340,626,740,11,"muted")
+    u.passiveKeys={}
+    local function traitButton(key,x,y,w,h,action,value)
+        button(key,x,y,w,h,"",action,value)
+        u.passiveKeys[#u.passiveKeys+1]=key
+    end
+    local function traitText(key,x,y,w,size)
+        label(key,x,y,w,size)
+        u.passiveKeys[#u.passiveKeys+1]=key
+    end
+    for i=1,M.listSize do
+        traitButton("skill"..i,12,144+(i-1)*49,290,46,"skill")
+    end
+    for row=1,3 do
+        local y=303+(row-1)*43
+        traitButton("focus"..row,340,y,100,37,"focus",row)
+        for col=1,4 do
+            traitButton("slot"..row..col,446+(col-1)*160,y,154,37,"slot",{row,col})
+        end
+    end
+    traitButton("copy",824,16,132,40,"copy")
+    traitText("summary",340,444,730,11)
+    for i,x in ipairs({340,720}) do
+        traitText("cake"..i,x,479,155,14)
+        traitText("chance"..i,x+164,470,186,21)
+        traitText("odds"..i,x,514,364,11)
+    end
+    traitButton("clean",340,554,176,42,"clean")
+    traitButton("mutation",522,554,176,42,"mutation")
+    traitButton("recommend",704,554,376,42,"recommend")
     return u
 end
 
@@ -168,29 +199,66 @@ local function picture(key,id)
 end
 
 local function loadPicture()
-    local key,id=next(ui.pending)
+    local queue=ui.pending
+    local key=queue.childIcon and "childIcon" or queue.hero1 and "hero1" or queue.hero2 and "hero2" or next(queue)
+    local id=queue[key]
     if not key then return end
     ui.pending[key]=nil
     local img=ui.images[key]
     if img.id~=id then return end
-    local ok,loaded=pcall(Live.picture,img.widget,id)
+    local ok,loaded=pcall(Live.picture,img.widget,id,ui.cache)
     if ok and loaded then
         img.widget:SetVisibility(3)
         put(key.."Alt","")
+        ui.hits=ui.hits+1
+        if ui.hits==1 then print("[PalBreedPlanner] Icon loaded: "..C.pals[id].key.."\n") end
+    else
+        ui.misses=ui.misses+1
+        if ui.misses==1 then print("[PalBreedPlanner] Icon unavailable: "..C.pals[id].key.." "..tostring(loaded).."\n") end
     end
 end
 
+local groups={[0]="유전 전용","일반","상급","돌연변이"}
+local rows={"수컷","암컷","목표"}
+local function tooltip(key,skill)
+    local item=ui.widgets[key]
+    if item.tip==skill then return end
+    item.tip=skill
+    local text=skill and (skill.name.."  ·  "..groups[skill.group].."\n"..skill.desc) or ""
+    pcall(function() item.button:SetToolTipText(FText(text)) end)
+end
+
 local function updateList(s,current)
+    local editing,e=s.tab==4,s.editor
     local count=0
     for _ in pairs(s.owned) do count=count+1 end
-    put("owned","보유 "..count.."종","mint")
+    put("leftTitle",editing and "패시브 선택" or "교배 계산기")
+    put("owned",editing and (rows[e.focus].."   "..#e.lists[e.focus].." / 4") or "보유 "..count.."종","mint")
+    if ui.editing~=editing then
+        ui.search:SetHintText(FText(editing and "패시브 이름 검색" or "팰 이름 또는 도감 번호 검색"))
+        ui.editing=editing
+    end
     if ui.search:GetText():ToString()~=s.query then setText(ui.search,s.query) end
-    put("only",s.only and "보유 팰만" or "전체  ·  "..#s.matches,s.only and "active" or "button")
+    if editing then
+        put("only",(groups[e.filter-1] or "전체").."  ·  "..#s.matches,e.filter>0 and "active" or "button")
+    else
+        put("only",s.only and "보유 팰만" or "전체  ·  "..#s.matches,s.only and "active" or "button")
+    end
     put("listPage",s.listPage.." / "..s.listPages,"muted")
-    put("empty",#s.matches==0 and (s.only and "일치하는 보유 팰이 없습니다" or "검색 결과가 없습니다") or "","muted")
+    put("empty",#s.matches==0 and (not editing and s.only and "일치하는 보유 팰이 없습니다" or "검색 결과가 없습니다") or "","muted")
     local selected=s.tab==2 and (s.side==1 and current.m or current.f) or s.goal
     for i=1,M.listSize do
         local id=s.matches[(s.listPage-1)*M.listSize+i]
+        if editing then
+            local key="skill"..i
+            local p=T.skills[id]
+            ui.widgets[key].value=id
+            local active=false
+            for _,v in ipairs(e.lists[e.focus]) do if v==id then active=true break end end
+            put(key,p and (p.name.."     ·     "..groups[p.group]) or "",active and "active" or "row",not p)
+            tooltip(key,p)
+            id=nil
+        end
         local p=id and C.pals[id]
         for _,stem in ipairs({"pick","male","female"}) do ui.widgets[stem..i].value=id end
         put("pick"..i,"",id==selected and "active" or "row",not id)
@@ -200,8 +268,10 @@ local function updateList(s,current)
         put("male"..i,"수",C.has(s.owned,id,1) and "active" or "button",not id)
         put("female"..i,"암",C.has(s.owned,id,2) and "active" or "button",not id)
     end
-    put("scan",s.scan and "상자 읽기 취소" or "팰 상자에서 추가")
-    put("reset",s.confirm and "지우기 확인" or "표시 지우기")
+    put("scan",s.scan and ("중단   "..math.floor(100*s.scan.next/s.scan.total).."%") or "팰 상자에서 추가")
+    put("reset",editing and rows[e.focus].." 비우기" or s.confirm and "지우기 확인" or "표시 지우기")
+    put("help1",editing and "목록에서 추가하고 슬롯을 눌러 빼세요" or "수 · 암 버튼으로 보유 성별을 표시하세요","muted")
+    put("help2",editing and "효과는 마우스를 올려 확인하세요" or "표시는 현재 게임 세션에만 유지됩니다","muted")
 end
 
 local function updatePair(s,r)
@@ -210,7 +280,12 @@ local function updatePair(s,r)
     ui.widgets.child.action=s.tab~=1 and p and "child" or "noop"
     picture("childIcon",r.c)
     put("childName",p and p.name or "결과 없음")
-    put("childInfo",p and ("No. "..p.no.."   수 "..math.floor(p.male+.5).."%   암 "..(100-p.male).."%") or "부모를 확인하세요","mint")
+    if s.tab~=4 then
+        put("childInfo",p and ("No. "..p.no.."   수 "..math.floor(p.male+.5).."%   암 "..(100-p.male).."%") or "부모를 확인하세요","mint")
+    else
+        ui.widgets.child.action="child"
+        put("childInfo",s.editor.mutation and "일반 교배 시의 자식" or "목표 패시브   "..#s.editor.lists[3].." / 4","mint")
+    end
     for sex=1,2 do
         local id=sex==1 and r.m or r.f
         local parent=id and C.pals[id]
@@ -218,7 +293,12 @@ local function updatePair(s,r)
         put("parent"..sex,"",selected and "active" or "row")
         picture("hero"..sex,id)
         local title=sex==1 and "수컷" or "암컷"
-        if selected then title=title.." 선택 중"
+        if s.tab==4 then
+            local selectedPal=s.editor.selected[sex]
+            local group=s.editor.box[sex][id]
+            title=title.."   ·   "..(selectedPal and "상자 "..selectedPal.slot.."번" or "직접 입력")
+            if group then title=title.."   ("..(selectedPal and selectedPal.index or 0).."/"..#group..")" end
+        elseif selected then title=title.." 선택 중"
         elseif id and C.has(s.owned,id,sex) then title=title.."   ·   보유" end
         put("sex"..sex,title,sex==1 and "male" or "female")
         put("parentName"..sex,parent and parent.name or "—")
@@ -258,19 +338,66 @@ local function updateRows(s)
     end
 end
 
+local function updateTraits(s)
+    local e=s.editor
+    local r,goal=e.result,e.lists[3]
+    local empty=#goal==0
+    put("copy","부모 → 목표")
+    put("subtitle","편집할 행을 고르고 왼쪽에서 추가하세요. 부모 카드를 누르면 상자 개체를 바꿉니다.","muted")
+    for _,key in ipairs({"heading","hint","problem","page"}) do put(key,"") end
+    for _,key in ipairs({"prev","next"}) do put(key,"",nil,true) end
+    local _,seen=T.union(e.lists[1],e.lists[2])
+    for i,l in ipairs(e.lists) do
+        put("focus"..i,rows[i].."  "..#l.."/4",e.focus==i and "active" or "button")
+        for j=1,4 do
+            local key="slot"..i..j
+            local id=l[j]
+            local p=T.skills[id]
+            local covered=i==3 and seen[id]
+            put(key,p and p.name or "＋",covered and "active" or p and "button" or "row")
+            tooltip(key,p)
+        end
+    end
+    local message=empty and "목표가 비어 있어 패시브가 하나도 없는 자식의 확률을 표시합니다."
+        or ("부모 중복 제외 "..r.n.."개    /    목표 "..(#goal-r.missing).."개 일치    /    부모에게 없는 목표 "..r.missing.."개")
+    local invalid=not e.pair.c or not e.pair.m or not e.pair.f
+    if invalid then message="부모 조합이 없습니다. 자식 예측에서 부모를 선택하세요." end
+    put("summary",message,(invalid or r.missing>0) and "amber" or "muted")
+    for i,name in ipairs({"일반 케이크","특제 케이크"}) do
+        local a=r[i]
+        local chance=(e.clean or empty) and a.clean or a.any
+        local direct=e.mutation and "돌연변이 조건" or empty and "무패시브" or "직접 유전 "..T.percent(a.direct)
+        put("cake"..i,name)
+        put("chance"..i,invalid and "—" or T.percent(chance),"mint")
+        put("odds"..i,invalid and "" or direct.."    ·    10회 내 성공 "..T.percent(1-(1-chance)^10),"muted")
+    end
+    put("clean",empty and "무패시브" or e.clean and "목표만 남기기" or "목표 모두 포함",e.clean and "active" or "button")
+    ui.widgets.clean.action=empty and "noop" or "clean"
+    put("mutation",e.mutation and "돌연변이 알 가정" or "일반 알",e.mutation and "active" or "button")
+    local label=e.best and ("다음 추천   "..e.index.." / "..#e.best) or "상자에서 부모 추천"
+    put("recommend",e.job and "추천 계산 중  ·  취소" or label.."   ·   직접 유전 기준","active")
+    local note=e.mutation and "돌연변이 알 기준 추정치입니다. 위 자식과 종이 달라질 수 있습니다."
+        or "큰 숫자는 무작위 추가를 포함한 추정치입니다. 직접 유전은 목표 외 패시브를 허용합니다."
+    put("note",s.note or note,s.note and "amber" or "muted")
+end
+
 function Panel.update(s)
+    if s.tab~=4 and ui.editing~=false then
+        for _,key in ipairs(ui.passiveKeys) do put(key,"",nil,true) end
+    end
     local r=M.current(s)
     updateList(s,r)
     updatePair(s,r)
     updateRows(s)
     local forward,route=s.tab==2,s.tab==3
-    for i,name in ipairs({"부모 찾기","자식 예측","교배 경로"}) do
+    for i,name in ipairs(tabs) do
         put("tab"..i,name,s.tab==i and "active" or "button")
     end
-    put("back","이전 목표",nil,forward or #s.history==0)
+    put("back","이전 목표",nil,s.tab==4 or forward or #s.history==0)
     put("swap","성별 바꾸기",nil,not forward)
     put("lock",s.locked and "지정 해제" or s.choosing and "선택 취소" or "부모 지정",s.choosing and "active" or "button",s.tab~=1)
-    put("ready",s.ready and "전체 조합 보기" or (forward and "보유 암컷만" or "보유 조합만"),s.ready and "active" or "button",route)
+    put("ready",s.ready and "전체 조합 보기" or (forward and "보유 암컷만" or "보유 조합만"),s.ready and "active" or "button",route or s.tab==4)
+    if s.tab==4 then return updateTraits(s) end
     local goal=C.pals[s.goal].name
     local sub,heading,hint
     if route then
@@ -361,6 +488,7 @@ function Panel.close()
         local ok,err=pcall(setMenuInput,true)
         if not ok then print("[PalBreedPlanner] Menu input restore failed: "..tostring(err).."\n") end
     end
+    print(("[PalBreedPlanner] Icons shown %d, fallback %d\n"):format(ui.hits,ui.misses))
     local host=ui.host
     ui=nil
     if valid(host) and host:IsInViewport() then host:RemoveFromParent() end

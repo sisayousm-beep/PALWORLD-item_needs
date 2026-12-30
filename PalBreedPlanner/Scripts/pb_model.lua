@@ -1,7 +1,8 @@
+local E=require("pb_editor")
 local C,Live=require("pb_calc"),require("pb_live")
 local M={listSize=8,pageSize=4}
 local function search(s)
-    s.matches=C.find(s.query,s.owned,s.only)
+    s.matches=s.tab==4 and E.search(s.editor,s.query) or C.find(s.query,s.owned,s.only)
     s.listPages=math.max(1,math.ceil(#s.matches/M.listSize))
     s.listPage=math.min(s.listPages,s.listPage)
 end
@@ -45,7 +46,7 @@ local function refresh(s)
             end
             if #s.rows==0 then s.problem="보유한 암컷이 없습니다. 왼쪽에서 암컷을 표시하세요." end
         end
-    else
+    elseif s.tab==3 then
         s.job=coroutine.create(function()
             return C.route(s.owned,s.goal,coroutine.yield)
         end)
@@ -58,7 +59,7 @@ local function refresh(s)
 end
 
 function M.new()
-    local s={tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
+    local s={editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
         owned={},history={},query="",only=false,listPage=1,ready=false}
     search(s)
     refresh(s)
@@ -66,6 +67,7 @@ function M.new()
 end
 
 function M.current(s)
+    if s.tab==4 then return s.editor.pair end
     if s.tab==2 then return {m=s.m,f=s.f,c=C.child(s.m,s.f)} end
     return s.rows[s.selected] or {c=s.goal}
 end
@@ -78,6 +80,12 @@ function M.act(s,a,v,player)
         search(s)
         return
     elseif a=="list" then s.listPage=(s.listPage-1+v)%s.listPages+1 return
+    elseif s.tab==4 and a~="tab" and a~="scan" then
+        if a=="only" then
+            s.editor.filter,s.listPage=(s.editor.filter+1)%5,1
+            search(s)
+        else E.act(s,a,v) end
+        return
     elseif a=="only" then s.only,s.listPage=not s.only,1 search(s) return
     elseif a=="page" then
         local page=(s.page-1+v)%s.pages+1
@@ -90,12 +98,23 @@ function M.act(s,a,v,player)
         if s.tab==2 then s.f=r.f end
         return
     elseif a=="tab" then
+        if v==s.tab then return end
+        if v==4 then
+            E.enter(s.editor,M.current(s))
+            s.savedQuery,s.savedPage=s.query,s.listPage
+            s.query,s.listPage=s.editor.query,s.editor.page
+        elseif s.tab==4 then
+            s.editor.job=nil
+            s.editor.query,s.editor.page=s.query,s.listPage
+            s.query,s.listPage=s.savedQuery,s.savedPage
+        end
         if v==2 and s.tab~=2 then
             local r=M.current(s)
             if r.m then s.m,s.f=r.m,r.f end
             s.side=1
         end
         s.tab,s.ready,s.choosing,s.locked=v,false,false,nil
+        search(s)
     elseif a=="lock" then
         if s.locked then s.locked=nil else s.choosing=not s.choosing end
     elseif a=="pick" and s.choosing then
@@ -129,11 +148,12 @@ function M.act(s,a,v,player)
     elseif a=="reset" then
         if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시를 모두 지웁니다" return end
         s.owned,s.only,s.ready,s.scan={},false,false,nil
+        E.replaceBox(s.editor,{})
         search(s)
     elseif a=="scan" then
         if s.scan then s.scan=nil s.note="상자 읽기를 취소했습니다" return end
         local ok,scan=pcall(Live.start,player)
-        if ok then s.scan=scan else s.note="상자를 읽을 수 없습니다. 직접 수·암을 표시하세요." end
+        if ok then s.scan=scan s.editor.job=nil else s.note="상자를 읽을 수 없습니다. 직접 입력하세요." end
         return
     else return end
     refresh(s)
@@ -147,13 +167,16 @@ function M.tick(s,player)
             s.scan=nil
             if ok and scan.count>0 then
                 for id,mask in pairs(scan.found) do s.owned[id]=(s.owned[id] or 0)|mask end
-                s.note="팰 상자에서 "..scan.count.."마리 확인  ·  읽지 못한 칸 "..scan.skipped
+                E.replaceBox(s.editor,scan.profiles)
+                s.note="상자 "..scan.count.."마리 확인   ·   패시브 확인 "..#scan.profiles.."마리   ·   미확인 칸 "..scan.skipped
                 search(s)
                 refresh(s)
-            else s.note="읽을 수 있는 팰이 없습니다. 직접 수·암을 표시하세요." end
+            else s.note="읽을 수 있는 팰이 없습니다. 직접 입력하세요." end
             return true
         end
+        if scan.next%120==0 then return true end
     end
+    if s.tab==4 and s.editor.job then return E.tick(s) end
     if s.job then return resumeRoute(s) end
 end
 return M
