@@ -23,6 +23,11 @@ local me={IsValid=valid,GetAddress=function() return 42 end,GetPalPlayerState=fu
     GetClass=function() return {GetFName=function() return FName("BP_PalPlayerController_C") end} end,
     K2_GetPawn=function() return {IsValid=valid} end,IsLocalPlayerController=valid,
     SetIgnoreLookInput=function(_,on) locks=locks+(on and 1 or -1) end}
+local auto=M.new()
+M.act(auto,"tab",3,me) assert(auto.scan)
+M.tick(auto,me) M.tick(auto,me)
+assert(not auto.scan and auto.scanned and auto.editor.box[2][id.catmage])
+M.act(auto,"tab",1,me) M.act(auto,"tab",3,me) assert(not auto.scan)
 local s=M.new()
 assert(s.goal==id.anubis and #s.rows>100)
 M.act(s,"lock") M.act(s,"pick",id.amaterasuwolf_dark)
@@ -67,7 +72,7 @@ M.act(s,"female",id.anubis)
 M.act(s,"pick",id.chickenpal_gold)
 local ticks=0
 while s.job do M.tick(s,me) ticks=ticks+1 assert(ticks<100) end
-assert(ticks>0 and s.problem)
+assert(ticks==0 and s.problem) -- no parental recipes, fail before expansion
 M.act(s,"pick",id.chickenpal_gold)
 M.act(s,"tab",1)
 assert(not s.job and s.problem)
@@ -126,6 +131,14 @@ end
 local function search(value)
     for _,w in ipairs(objects) do if w.hint then w.text=value advance(4) return end end
 end
+local function atPos(x,y)
+    for _,w in ipairs(objects) do
+        if w.label and w.visibility~=1 and w.pos.X==x-552 and w.pos.Y==y-330 then
+            w.down=true poll() w.down=false poll() assert(attached) return
+        end
+    end
+    error("missing position "..x..","..y)
+end
 binds[0x79]() assert(not attached)
 world=true me.bShowMouseCursor=true binds[0x79]() assert(not attached)
 me.bShowMouseCursor=false binds[0x79]()
@@ -152,7 +165,7 @@ click("패시브 유전")
 has("무패시브")
 search("전설") click("전설     ·     유전 전용")
 has("부모에게 없는 목표 1개")
-click("상자에서 부모 추천   ·   직접 유전 기준")
+click("상자에서 부모 추천")
 has("상자 1번") has("상자 13번") has("직접 유전 추천 1 / 1")
 has("부모에게 없는 목표 0개")
 click("목표 모두 포함") has("목표만 남기기")
@@ -177,5 +190,27 @@ local im={SetBrushFromTexture=ignore}
 local n=attempts
 assert(Live.picture(im,id.foxmage,cache) and attempts==n+2)
 assert(Live.picture(im,id.foxmage,cache) and attempts==n+2)
+slots[0]=slot("Kirin",1,{"Legend"})
+slots[4]=slot("SnowPeafowl",2,{"Rare"})
+slots[8]=slot("VolcanoDragon",1,{"CraftSpeed_up2"})
+slots[12]=slot("VolcanicMonster_Ice",2,{"CraftSpeed_up3"})
+binds[0x79]()
+click("팰 상자에서 추가") advance(4)
+search("139") atPos(12,144)
+click("교배 경로") click("패시브 선택")
+for _,q in ipairs({"전설","희귀","장인 기질","초절기교"}) do
+    search(q) has(q.."    ·    보유 1마리") atPos(12,144)
+end
+advance(15)
+has("최소 2세대") has("완료 0 / 3") has("상자 13번") has("직접 유전")
+atPos(372,252) has("1단계    레이콘")
+atPos(372,252) has("보유 패시브")
+click("최종 목표 보기") click("다음 할 일") click("이 단계 완료") has("완료 1 / 3")
+click("이 단계 완료") click("이 단계 완료") has("완료 3 / 3")
+click("완료 취소") has("완료 2 / 3")
+click("목표 비우기") search("빙제") atPos(12,144) has("부족한 패시브   빙제")
+click("팰 선택") click("자식 예측")
+binds[0x1B]() advance(4) assert(not attached and not guarded)
+print("PASS: tree cards, automatic Palbox import, donor counts, drill-down, checklist and missing traits")
 print("PASS: per-slot traits, import errors, recommendations, filters, cake UI, icon retry/cache")
 print("PASS: F10, cursor, Esc, idle icon queue, search, stock, tabs, session")

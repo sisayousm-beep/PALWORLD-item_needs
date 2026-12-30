@@ -1,3 +1,4 @@
+local TreeView=require("pb_tree_view")
 local T=require("pb_traits")
 local tabs={"부모 찾기","자식 예측","교배 경로","패시브 유전"}
 local C,M,Live=require("pb_calc"),require("pb_model"),require("pb_live")
@@ -29,6 +30,11 @@ local function build(player)
     local root=make("CanvasPanel",tree)
     tree.RootWidget=root
     local u={host=host,player=player,widgets={},buttons={},pending={},images={},cache={},hits=0,misses=0,frame=0}
+    u.normal,u.tree={keys={},images={},lines={}},{keys={},images={},lines={}}
+    local section
+    local function remember(key)
+        if section and key then section.keys[#section.keys+1]=key end
+    end
     local function place(w,x,y,width,height)
         local slot=root:AddChildToCanvas(w)
         local center={X=.5,Y=.5}
@@ -41,8 +47,11 @@ local function build(player)
         b:SetBrushColor(colors[c])
         b:SetVisibility(3)
         place(b,x,y,w,h)
+        if section==u.normal then section.lines[#section.lines+1]=b end
+        return b
     end
     local function label(key,x,y,w,size,c,text)
+        remember(key)
         local t=make("TextBlock",tree)
         t.Font.Size=size
         paint(t,c or "ink")
@@ -52,6 +61,7 @@ local function build(player)
         if key then u.widgets[key]={label=t} end
     end
     local function button(key,x,y,w,h,title,action,value)
+        remember(key)
         local b=make("Button",tree)
         local t=make("TextBlock",tree)
         t.Font.Size=12
@@ -65,6 +75,7 @@ local function build(player)
         u.widgets[key]=item
     end
     local function image(key,x,y,size)
+        if section then section.images[#section.images+1]=key end
         local img=make("Image",tree)
         img:SetVisibility(1)
         place(img,x,y,size,size)
@@ -105,6 +116,7 @@ local function build(player)
     end
     button("back",824,16,132,40,"이전 목표","back")
     button("close",964,16,116,40,"닫기   Esc","close")
+    section=u.normal
     label("subtitle",340,68,740,12,"muted")
     -- The child stays above its two parents in every mode.
     rect(709,178,2,18,"line")
@@ -121,7 +133,7 @@ local function build(player)
         label("sex"..j,x+82,222,226,11,j==1 and "male" or "female")
         label("parentName"..j,x+82,247,228,15,"ink")
     end
-    label(nil,701,233,32,18,"muted","×")
+    label("cross",701,233,32,18,"muted","×")
     label("heading",340,309,485,13,"ink")
     button("lock",810,300,126,36,"부모 지정","lock")
     button("swap",810,300,126,36,"성별 바꾸기","swap")
@@ -142,6 +154,7 @@ local function build(player)
     button("prev",892,574,48,36,"‹","page",-1)
     label("page",955,582,72,12,"muted")
     button("next",1032,574,48,36,"›","page",1)
+    section=nil
     label("note",340,626,740,11,"muted")
     u.passiveKeys={}
     local function traitButton(key,x,y,w,h,action,value)
@@ -171,7 +184,10 @@ local function build(player)
     end
     traitButton("clean",340,554,176,42,"clean")
     traitButton("mutation",522,554,176,42,"mutation")
-    traitButton("recommend",704,554,376,42,"recommend")
+    traitButton("recommend",704,554,226,42,"recommend")
+    traitButton("register",936,554,144,42,"register")
+    section=u.tree
+    TreeView.build(u,label,button,image,rect)
     return u
 end
 
@@ -200,7 +216,7 @@ end
 
 local function loadPicture()
     local queue=ui.pending
-    local key=queue.childIcon and "childIcon" or queue.hero1 and "hero1" or queue.hero2 and "hero2" or next(queue)
+    local key=queue.branch1Icon and "branch1Icon" or queue.branch2Icon and "branch2Icon" or queue.branch3Icon and "branch3Icon" or queue.childIcon and "childIcon" or queue.hero1 and "hero1" or queue.hero2 and "hero2" or next(queue)
     local id=queue[key]
     if not key then return end
     ui.pending[key]=nil
@@ -229,7 +245,7 @@ local function tooltip(key,skill)
 end
 
 local function updateList(s,current)
-    local editing,e=s.tab==4,s.editor
+    local editing,e=s.tab==4 or s.treeEdit==true,s.editor
     local count=0
     for _ in pairs(s.owned) do count=count+1 end
     put("leftTitle",editing and "패시브 선택" or "교배 계산기")
@@ -255,7 +271,11 @@ local function updateList(s,current)
             ui.widgets[key].value=id
             local active=false
             for _,v in ipairs(e.lists[e.focus]) do if v==id then active=true break end end
-            put(key,p and (p.name.."     ·     "..groups[p.group]) or "",active and "active" or "row",not p)
+            local caption=p and (p.name.."     ·     "..groups[p.group]) or ""
+            if p and s.treeEdit and s.donors then
+                caption=p.name.."    ·    보유 "..(s.donors[id] or 0).."마리"
+            end
+            put(key,caption,active and "active" or "row",not p)
             tooltip(key,p)
             id=nil
         end
@@ -275,6 +295,7 @@ local function updateList(s,current)
 end
 
 local function updatePair(s,r)
+    put("cross","×","muted")
     local p=r.c and C.pals[r.c]
     put("child","","active")
     ui.widgets.child.action=s.tab~=1 and p and "child" or "noop"
@@ -306,7 +327,7 @@ local function updatePair(s,r)
 end
 
 local function updateRows(s)
-    local forward,route=s.tab==2,s.tab==3
+    local forward=s.tab==2
     for i=1,M.pageSize do
         local index=(s.page-1)*M.pageSize+i
         local r=s.rows[index]
@@ -318,16 +339,12 @@ local function updateRows(s)
         local right=r and (forward and r.c or r.f)
         picture(key.."A",left)
         picture(key.."B",right)
-        put(key.."Left",left and (route and index..". " or "")..C.pals[left].name or "")
+        put(key.."Left",left and C.pals[left].name or "")
         put(key.."Right",right and C.pals[right].name or "")
         put(key.."Op",r and (forward and "→" or "×") or "","muted")
         local status,ink="","muted"
         if r then
-            if route then
-                local sex=({[0]="목표","수컷","암컷"})[r.sex]
-                status="→ "..C.pals[r.c].name.." · "..sex
-                ink=r.sex==0 and "mint" or "ink"
-            elseif forward then
+            if forward then
                 status=C.has(s.owned,r.f,2) and "암컷 보유" or "암컷 미표시"
             else
                 status=(r.fixed and "성별 고정   " or "")..(r.score==2 and "둘 다 보유" or "보유 "..r.score.." / 2")
@@ -375,37 +392,53 @@ local function updateTraits(s)
     ui.widgets.clean.action=empty and "noop" or "clean"
     put("mutation",e.mutation and "돌연변이 알 가정" or "일반 알",e.mutation and "active" or "button")
     local label=e.best and ("다음 추천   "..e.index.." / "..#e.best) or "상자에서 부모 추천"
-    put("recommend",e.job and "추천 계산 중  ·  취소" or label.."   ·   직접 유전 기준","active")
+    put("recommend",e.job and "추천 계산 중  ·  취소" or label,"active")
+    put("register",e.focus==3 and "부모 등록" or rows[e.focus].." 등록 / 해제")
     local note=e.mutation and "돌연변이 알 기준 추정치입니다. 위 자식과 종이 달라질 수 있습니다."
         or "큰 숫자는 무작위 추가를 포함한 추정치입니다. 직접 유전은 목표 외 패시브를 허용합니다."
     put("note",s.note or note,s.note and "amber" or "muted")
 end
 
+local function hideSection(section)
+    for _,key in ipairs(section.keys) do put(key,"",nil,true) end
+    for _,key in ipairs(section.images) do picture(key,nil) end
+end
+
 function Panel.update(s)
-    if s.tab~=4 and ui.editing~=false then
+    local tree=s.tab==3
+    if ui.inTree~=tree then
+        ui.inTree=tree
+        hideSection(tree and ui.normal or ui.tree)
+        for _,line in ipairs(ui.normal.lines) do line:SetVisibility(tree and 1 or 3) end
+        if not tree then
+            for _,lines in ipairs(ui.forks) do
+                for _,line in ipairs(lines) do line:SetVisibility(1) end
+                lines.show=false
+            end
+        end
+    end
+    local editing=s.tab==4 or s.treeEdit==true
+    if ui.tab~=s.tab or ui.editing~=editing then
         for _,key in ipairs(ui.passiveKeys) do put(key,"",nil,true) end
+        ui.tab=s.tab
     end
     local r=M.current(s)
     updateList(s,r)
-    updatePair(s,r)
-    updateRows(s)
-    local forward,route=s.tab==2,s.tab==3
     for i,name in ipairs(tabs) do
         put("tab"..i,name,s.tab==i and "active" or "button")
     end
-    put("back","이전 목표",nil,s.tab==4 or forward or #s.history==0)
+    local forward=s.tab==2
+    put("back","이전 목표",nil,s.tab~=1 or #s.history==0)
+    if tree then return TreeView.update(ui,s,put,picture) end
+    updatePair(s,r)
+    updateRows(s)
     put("swap","성별 바꾸기",nil,not forward)
     put("lock",s.locked and "지정 해제" or s.choosing and "선택 취소" or "부모 지정",s.choosing and "active" or "button",s.tab~=1)
-    put("ready",s.ready and "전체 조합 보기" or (forward and "보유 암컷만" or "보유 조합만"),s.ready and "active" or "button",route or s.tab==4)
+    put("ready",s.ready and "전체 조합 보기" or (forward and "보유 암컷만" or "보유 조합만"),s.ready and "active" or "button",s.tab==4)
     if s.tab==4 then return updateTraits(s) end
     local goal=C.pals[s.goal].name
     local sub,heading,hint
-    if route then
-        sub="목표   "..goal.."     /     보유 팰에서 출발하는 최소 세대 경로"
-        local last=s.rows[#s.rows]
-        heading=last and ("총 "..last.gen.."세대   ·   교배 "..#s.rows.."단계   ·   현재 "..s.selected.."단계") or "교배 순서"
-        hint="왼쪽이 수컷, 오른쪽이 암컷입니다. 표시된 성별의 자식을 남기세요."
-    elseif forward then
+    if forward then
         sub="부모 칸을 누르고 왼쪽에서 팰을 고르세요. 수컷과 암컷을 바꿔 비교할 수 있습니다."
         heading=C.pals[s.m].name.." 수컷과 교배할 암컷   →   예상 자식"
         hint="위쪽 자식 칸을 클릭하면 해당 팰의 부모 조합을 봅니다."

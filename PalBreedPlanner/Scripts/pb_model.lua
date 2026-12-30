@@ -1,8 +1,9 @@
+local Tree=require("pb_tree")
 local E=require("pb_editor")
 local C,Live=require("pb_calc"),require("pb_live")
 local M={listSize=8,pageSize=4}
 local function search(s)
-    s.matches=s.tab==4 and E.search(s.editor,s.query) or C.find(s.query,s.owned,s.only)
+    s.matches=(s.tab==4 or s.treeEdit) and E.search(s.editor,s.query) or C.find(s.query,s.owned,s.only)
     s.listPages=math.max(1,math.ceil(#s.matches/M.listSize))
     s.listPage=math.min(s.listPages,s.listPage)
 end
@@ -18,15 +19,6 @@ local function setGoal(s,id)
         s.goal=id
     end
     s.ready,s.locked,s.choosing=false,nil,false
-end
-local function resumeRoute(s)
-    local ok,rows,msg=coroutine.resume(s.job)
-    if not ok then rows,msg={},"경로 계산에 실패했습니다" end
-    if rows then
-        s.rows,s.problem,s.job=rows,msg,nil
-        navigate(s,1)
-        return true
-    end
 end
 local function refresh(s)
     s.job,s.problem,s.rows=nil,nil,{}
@@ -47,10 +39,7 @@ local function refresh(s)
             if #s.rows==0 then s.problem="보유한 암컷이 없습니다. 왼쪽에서 암컷을 표시하세요." end
         end
     elseif s.tab==3 then
-        s.job=coroutine.create(function()
-            return C.route(s.owned,s.goal,coroutine.yield)
-        end)
-        resumeRoute(s)
+        Tree.start(s)
     end
     navigate(s,1)
     if s.tab==2 then
@@ -59,7 +48,7 @@ local function refresh(s)
 end
 
 function M.new()
-    local s={editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
+    local s={manual={},editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
         owned={},history={},query="",only=false,listPage=1,ready=false}
     search(s)
     refresh(s)
@@ -67,9 +56,23 @@ function M.new()
 end
 
 function M.current(s)
+    if s.tab==3 and s.plan then
+        local n=s.plan.focus
+        return {c=n.id,m=n.a and n.a.id,f=n.b and n.b.id}
+    end
     if s.tab==4 then return s.editor.pair end
     if s.tab==2 then return {m=s.m,f=s.f,c=C.child(s.m,s.f)} end
     return s.rows[s.selected] or {c=s.goal}
+end
+
+local function switchList(s,editing)
+    if editing then
+        s.savedQuery,s.savedPage=s.query,s.listPage
+        s.query,s.listPage=s.editor.query,s.editor.page
+    else
+        s.editor.query,s.editor.page=s.query,s.listPage
+        s.query,s.listPage=s.savedQuery,s.savedPage
+    end
 end
 
 function M.act(s,a,v,player)
@@ -80,7 +83,27 @@ function M.act(s,a,v,player)
         search(s)
         return
     elseif a=="list" then s.listPage=(s.listPage-1+v)%s.listPages+1 return
-    elseif s.tab==4 and a~="tab" and a~="scan" then
+    elseif s.tab==3 and a=="editGoal" then
+        s.treeEdit=not s.treeEdit
+        s.editor.focus=3
+        switchList(s,s.treeEdit)
+        search(s)
+        return
+    elseif s.tab==3 and (a=="goalSlot" or a=="skill" or (s.treeEdit and a=="reset")) then
+        s.editor.focus=3
+        if a=="goalSlot" and not s.editor.lists[3][v] then
+            if not s.treeEdit then M.act(s,"editGoal") end
+            return
+        end
+        if a=="goalSlot" then a,v="slot",{3,v} end
+        E.act(s,a,v)
+        refresh(s)
+        return
+    elseif s.tab==3 and a=="tree" then
+        if v[1]=="retry" then refresh(s) else Tree.act(s,v[1],v[2]) end
+        return
+    elseif s.tab==4 and a=="register" then Tree.register(s) return
+    elseif (s.tab==4 or s.treeEdit) and a~="tab" and a~="scan" then
         if a=="only" then
             s.editor.filter,s.listPage=(s.editor.filter+1)%5,1
             search(s)
@@ -99,14 +122,20 @@ function M.act(s,a,v,player)
         return
     elseif a=="tab" then
         if v==s.tab then return end
+        local editing=s.tab==4 or s.treeEdit
+        if v==3 and (s.tab==2 or (s.tab==4 and not s.fromTree)) then
+            local child=M.current(s).c
+            if child then setGoal(s,child) end
+        end
         if v==4 then
+            s.fromTree=s.tab==3
             E.enter(s.editor,M.current(s))
-            s.savedQuery,s.savedPage=s.query,s.listPage
-            s.query,s.listPage=s.editor.query,s.editor.page
-        elseif s.tab==4 then
-            s.editor.job=nil
-            s.editor.query,s.editor.page=s.query,s.listPage
-            s.query,s.listPage=s.savedQuery,s.savedPage
+            if s.fromTree then s.editor.focus=3 end
+        elseif s.tab==4 then s.editor.job=nil end
+        if (v==4)~=(editing==true) then switchList(s,v==4) end
+        s.treeEdit=false
+        if v==3 and player and not s.scanned and #s.manual==0 and not s.scan then
+            M.act(s,"scan",nil,player)
         end
         if v==2 and s.tab~=2 then
             local r=M.current(s)
@@ -126,6 +155,7 @@ function M.act(s,a,v,player)
     elseif a=="male" or a=="female" then
         local sex=a=="male" and 1 or 2
         local mask=(s.owned[v] or 0)~sex
+        s.plan=nil
         s.owned[v]=mask>0 and mask or nil
         search(s)
     elseif a=="parent" then
@@ -146,12 +176,14 @@ function M.act(s,a,v,player)
         s.tab=1
     elseif a=="ready" then s.ready=not s.ready
     elseif a=="reset" then
-        if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시를 모두 지웁니다" return end
+        if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시와 수동 등록을 지웁니다" return end
         s.owned,s.only,s.ready,s.scan={},false,false,nil
+        s.manual,s.plan={},nil
         E.replaceBox(s.editor,{})
         search(s)
     elseif a=="scan" then
         if s.scan then s.scan=nil s.note="상자 읽기를 취소했습니다" return end
+        s.scanned=true
         local ok,scan=pcall(Live.start,player)
         if ok then s.scan=scan s.editor.job=nil else s.note="상자를 읽을 수 없습니다. 직접 입력하세요." end
         return
@@ -167,16 +199,22 @@ function M.tick(s,player)
             s.scan=nil
             if ok and scan.count>0 then
                 for id,mask in pairs(scan.found) do s.owned[id]=(s.owned[id] or 0)|mask end
+                s.plan=nil
                 E.replaceBox(s.editor,scan.profiles)
                 s.note="상자 "..scan.count.."마리 확인   ·   패시브 확인 "..#scan.profiles.."마리   ·   미확인 칸 "..scan.skipped
                 search(s)
                 refresh(s)
-            else s.note="읽을 수 있는 팰이 없습니다. 직접 입력하세요." end
+            elseif ok and scan.skipped==0 then
+                E.replaceBox(s.editor,{})
+                s.plan=nil
+                s.note="상자가 비어 있습니다. 패시브 유전 탭에서 부모를 직접 등록할 수 있습니다."
+                refresh(s)
+            else s.note="상자 조회 실패. 이전 정보가 유지됩니다." end
             return true
         end
         if scan.next%120==0 then return true end
     end
     if s.tab==4 and s.editor.job then return E.tick(s) end
-    if s.job then return resumeRoute(s) end
+    if s.job then return Tree.resume(s) end
 end
 return M
