@@ -24,9 +24,10 @@ local me={IsValid=valid,GetAddress=function() return 42 end,GetPalPlayerState=fu
     K2_GetPawn=function() return {IsValid=valid} end,IsLocalPlayerController=valid,
     SetIgnoreLookInput=function(_,on) locks=locks+(on and 1 or -1) end}
 local auto=M.new()
-M.act(auto,"tab",3,me) assert(auto.scan)
+M.act(auto,"tab",3,me) assert(not auto.scan and not auto.job and not auto.plan)
+M.act(auto,"tree",{"apply"},me) assert(auto.scan)
 M.tick(auto,me) M.tick(auto,me)
-assert(not auto.scan and auto.scanned and auto.editor.box[2][id.catmage])
+assert(not auto.scan and auto.confirmed and auto.editor.box[2][id.catmage])
 M.act(auto,"tab",1,me) M.act(auto,"tab",3,me) assert(not auto.scan)
 local s=M.new()
 assert(s.goal==id.anubis and #s.rows>100)
@@ -63,13 +64,13 @@ M.act(s,"back")
 assert(s.goal==id.catmage_fire)
 M.act(s,"tab",3)
 assert(M.current(s).c==id.catmage_fire)
-M.act(s,"pick",id.kingwhale)
+M.act(s,"pick",id.kingwhale) M.act(s,"tree",{"apply"})
 assert(s.problem and #s.rows==0)
 M.act(s,"reset") M.act(s,"reset")
 assert(not next(s.owned))
 M.act(s,"male",id.sheepball)
 M.act(s,"female",id.anubis)
-M.act(s,"pick",id.chickenpal_gold)
+M.act(s,"pick",id.chickenpal_gold) M.act(s,"tree",{"apply"})
 local ticks=0
 while s.job do M.tick(s,me) ticks=ticks+1 assert(ticks<100) end
 assert(ticks==0 and s.problem) -- no parental recipes, fail before expansion
@@ -202,16 +203,25 @@ click("팰 상자에서 추가") advance(4)
 search("139") atPos(12,144)
 click("교배 경로") click("패시브 선택")
 for _,q in ipairs({"전설","희귀","장인 기질","초절기교"}) do
-    search(q) has(q.."    ·    보유 1마리") atPos(12,144)
+    search(q) has(q) atPos(12,144)
 end
-advance(15)
+has("목표 설정") click("목표 설정") advance(15) has("초절기교    ·    보유 1마리")
 has("최소 2세대") has("완료 0 / 3") has("상자 13번") has("직접 유전")
+has("예상 26.7알")
+click("성별 무관") advance(40) has("목표 수컷") has("예상 36.7알")
+click("일반 케이크") advance(40) has("특제 케이크")
+click("알 수 우선") advance(40) has("세대 우선")
+click("다음 할 일") click("이 단계 완료") has("완료 1 / 3")
+click("세대 우선") advance(40) has("완료 0 / 3")
+click("특제 케이크") advance(40)
+click("목표 수컷") advance(40) has("목표 암컷")
+click("목표 암컷") advance(40) has("예상 26.7알")
 atPos(372,252) has("1단계    레이콘")
 atPos(372,252) has("보유 패시브")
 click("최종 목표 보기") click("다음 할 일") click("이 단계 완료") has("완료 1 / 3")
 click("이 단계 완료") click("이 단계 완료") has("완료 3 / 3")
 click("완료 취소") has("완료 2 / 3")
-click("목표 비우기") search("빙제") atPos(12,144) has("부족한 패시브   빙제")
+click("목표 비우기") search("빙제") atPos(12,144) click("목표 설정") advance(5) has("부족한 패시브   빙제")
 click("팰 선택") click("자식 예측")
 binds[0x1B]() advance(4) assert(not attached and not guarded)
 -- Exercise the fast pointer path, including a first open on the tree tab.
@@ -232,10 +242,10 @@ atPos(340,16) has("부모 조합")
 binds[0x1B]() advance(4)
 assert(not attached and not guarded)
 local empty={IsValid=valid,GetHandle=ignore}
-local busy=slot("FoxMage",1,{"Rare"})
+
 box.SlotNumInPage=1500
 for _,full in ipairs({false,true}) do
-    box.GetSlotBySlotIndex=function() return full and busy or empty end
+    box.GetSlotBySlotIndex=function() return full and slot("FoxMage",1,{"Rare"}) or empty end
     local scan=Live.start(me)
     local ticks,peak=0,0
     repeat

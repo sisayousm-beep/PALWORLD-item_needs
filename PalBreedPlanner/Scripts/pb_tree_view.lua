@@ -1,3 +1,4 @@
+local Live=require("pb_live")
 local C,T,Tree=require("pb_calc"),require("pb_traits"),require("pb_tree")
 local V={}
 local genders={[0]="성별 무관","수컷","암컷"}
@@ -14,7 +15,11 @@ function V.build(u,label,button,image,rect)
     action("top",824,16,132,40,"root")
     button("mode",340,68,114,38,"","editGoal")
     for i=1,4 do button("goal"..i,460+(i-1)*156,68,152,38,"","goalSlot",i) end
-    label("headline",340,116,740,13)
+    label("headline",340,118,350,11)
+    action("priority",696,111,124,34,"priority")
+    action("routeCake",826,111,122,34,"cake")
+    action("routeSex",954,111,126,34,"sex")
+    label("progress",915,176,166,11)
     u.forks={}
     local function fork(i,x,y,d)
         u.forks[i]={
@@ -47,14 +52,10 @@ function V.build(u,label,button,image,rect)
     action("home",910,558,170,40,"root")
 end
 
-local function source(p)
-    if p.slot then return "상자 "..p.slot.."번" end
-    return p.manual and "직접 등록" or "보유 표시"
-end
+local source=Live.location
 
-local function range(lo,hi)
-    if math.abs(lo-hi)<1e-9 then return T.percent(hi) end
-    return T.percent(lo).." ~ "..T.percent(hi)
+local function eggs(n)
+    return string.format("%.1f알",n)
 end
 
 local function branch(ui,put,picture,t,key,p,goal)
@@ -79,6 +80,14 @@ local function branch(ui,put,picture,t,key,p,goal)
         local maxChars=(key=="branch2" or key=="branch3" or isRoot) and 22 or 12
         if #parts==0 then want="패시브 무관"
         elseif utf8.len(want)>maxChars then want="목표   "..table.concat(indices," + ") end
+        if p.n and (isRoot or key=="branch2" or key=="branch3") then
+            desc=desc.."    ·    "..T.percent(p.chance)
+        end
+        if p.clean then
+            if #indices==0 then want="무패시브"
+            elseif utf8.len(want)<=15 and (isRoot or key=="branch2" or key=="branch3") then want=want.."   (목표만)"
+            else want="목표만   "..table.concat(indices," + ") end
+        end
         tip=desc.."\n"..(p.n and "남길 패시브   " or "보유 패시브   ")..names(p.skills)
     elseif id then desc="최종 목표" end
     put(key.."From",desc,p and p.sex==1 and "male" or p and p.sex==2 and "female" or "ink")
@@ -98,14 +107,24 @@ function V.update(ui,s,put,picture)
     local steps=t and #t.steps or 0
     local count=0
     if t then for _ in pairs(t.done) do count=count+1 end end
-    local title="목표   "..C.pals[s.goal].name
+    local title=C.pals[s.goal].name
     if t then
-        title=title..(steps==0 and "    /    이미 보유 중" or
-            "    /    최소 "..t.root.gen.."세대    ·    교배 "..steps.."단계    ·    완료 "..count.." / "..steps)
-    elseif s.job then title=title.."    /    "..(s.generation==0 and "보유 팰 확인 중" or s.generation.."세대 탐색 중") end
+        local gen=t.minGen==t.root.gen and "최소 "..t.minGen or tostring(t.root.gen)
+        title=title..(steps==0 and "    ·    이미 보유 중" or
+            "  /  "..gen.."세대  ·  예상 "..eggs(t.eggs))
+    elseif s.scan then title=title.."   /   보유 팰 확인 중"
+    elseif s.job then
+        local phase=s.generation<0 and "유전 확률 비교 중" or s.generation==0 and "보유 팰 확인 중" or s.generation.."세대 탐색 중"
+        title=title.."   /   "..phase
+    end
     put("headline",title)
-    ui.widgets.top.value={s.job and "stop" or "retry"}
-    put("top",s.job and "검색 중단" or "다시 찾기",nil,t~=nil)
+    put("progress",steps>0 and ("완료 "..count.." / "..steps) or "","mint")
+    local stop=s.job or s.scan
+    ui.widgets.top.value={stop and "stop" or "apply"}
+    put("top",stop and "중단" or t and "새로 계산" or "목표 설정",stop and "button" or "active")
+    put("priority",s.byEggs and "알 수 우선" or "세대 우선",s.byEggs and "active" or "button")
+    put("routeCake",s.special and "특제 케이크" or "일반 케이크",s.special and "active" or "button")
+    put("routeSex",s.routeSex==0 and "성별 무관" or "목표 "..genders[s.routeSex],s.routeSex~=0 and "active" or "button")
     put("mode",s.treeEdit and "팰 선택" or "패시브 선택",s.treeEdit and "active" or "button")
     for i=1,4 do
         local skill=T.skills[goal[i]]
@@ -119,8 +138,13 @@ function V.update(ui,s,put,picture)
         end
     end
     for i=1,7 do branch(ui,put,picture,t,"branch"..i,nodes[i],s.goal) end
-    put("reason",not t and s.scan and "팰 상자에서 개체와 패시브를 확인하는 중입니다…" or s.problem or "","amber")
-    put("advice",not s.scan and s.problem and "패시브 목표가 있으면 상자에서 확인한 개체와 직접 등록한 개체만 사용합니다." or "","muted")
+    local waiting=not s.confirmed and not s.scan
+    local reason=s.scan and "보유 팰의 성별과 패시브를 확인하는 중입니다…" or s.problem or
+        waiting and "목표 팰과 패시브를 고른 뒤 위쪽의 ‘목표 설정’을 누르세요." or ""
+    put("reason",reason,s.problem and "amber" or "mint")
+    local advice=waiting and "설정할 때 상자 · 파티 · 거점과 현재 불러온 보관함에서 내 팰을 찾습니다." or
+        s.problem and "동기화되지 않은 개체는 패시브 유전 탭에서 직접 등록할 수 있습니다." or ""
+    put("advice",advice,"muted")
     local keep,chance,explain="","",""
     if t and (t.inspect or steps==0) then
         local p=t.inspect or focus
@@ -129,9 +153,11 @@ function V.update(ui,s,put,picture)
         explain=steps==0 and "이 개체가 목표를 이미 충족합니다." or "위쪽 단계 카드를 눌러 해당 단계로 이동하세요."
     elseif t then
         local n=focus
-        keep=n.n.."단계    "..C.pals[n.id].name.."   ·   "..genders[n.sex].."    /    "..(#n.skills>0 and names(n.skills) or "패시브 무관")
-        chance="성별 포함 직접 유전    일반  "..range(n.lowNormal,n.normal).."      특제  "..range(n.lowSpecial,n.special)
-        explain="표시된 패시브를 모두 남기세요. 중간 팰의 추가 패시브 수에 따라 확률이 달라집니다."
+        keep=n.n.."단계    "..C.pals[n.id].name.."   ·   "..genders[n.sex].."    /    "..(#n.skills>0 and names(n.skills) or n.clean and "무패시브" or "패시브 무관")
+        chance="직접 유전 "..T.percent(n.pass).."   ×   성별 "..T.percent(n.rate).."   =   성공 "..T.percent(n.chance).."     ·     평균 "..eggs(n.eggs)
+        explain=n.clean and #n.skills==0 and "이 단계는 패시브가 없는 자식만 남기세요."
+            or n.clean and "이 단계는 표시된 패시브만 남기세요. 다른 패시브가 붙으면 다음 단계의 유전 확률이 낮아집니다."
+            or "추가 패시브 허용   ·   확인 전인 중간 팰의 남는 칸은 서로 다른 패시브로 가정합니다."
     end
     put("keep",keep,"mint")
     put("chanceLine",chance)
@@ -141,8 +167,11 @@ function V.update(ui,s,put,picture)
     put("nextTodo","다음 할 일",nil,steps==0 or count==steps)
     put("check",focus and t.done[focus.n] and "완료 취소" or "이 단계 완료","active",steps==0 or t.inspect~=nil)
     put("home","최종 목표 보기",nil,steps==0)
-    local hint=s.treeEdit and "왼쪽에서 목표를 추가하고 위쪽 슬롯을 눌러 빼세요. 추가 패시브는 허용합니다."
-        or "아래에서 위로 교배합니다. 가지를 보려면 중간 팰을, 순서대로 보려면 다음 할 일을 누르세요."
+    local hint=s.treeEdit and "왼쪽에서 목표를 추가하고 위쪽 슬롯을 눌러 빼세요. 알 수는 직접 유전 기준 추정치입니다."
+        or "상단 버튼으로 추천 기준과 케이크, 목표 성별을 바꿀 수 있습니다. 알 수는 직접 유전 기준 추정치입니다."
+    if t and t.eggs+0.05<t.baseline then
+        hint="최소 "..t.minGen.."세대 경로 "..eggs(t.baseline).." 대비 약 "..eggs(t.baseline-t.eggs).." 절약 예상   ·   상단에서 경로 기준을 바꿀 수 있습니다."
+    end
     put("note",s.note or hint,s.note and "amber" or "muted")
 end
 return V

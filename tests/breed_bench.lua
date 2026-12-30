@@ -57,6 +57,7 @@ measure("revisit-5",function()
     local n=0
     for i=1,5 do
         if i>1 then M.act(s,"pick",i%2==1 and C.ids.anubis or C.ids.catmage_fire) end
+        M.act(s,"tree",{"apply"})
         while s.job do M.tick(s) n=n+1 end
         assert(s.plan and s.plan.root.id==s.goal)
     end

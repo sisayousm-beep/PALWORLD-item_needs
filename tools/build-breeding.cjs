@@ -49,7 +49,23 @@ assert.equal(seen.size,(pals.length-blocked.size)**2)
 lines.push('},parents={')
 for(const list of parents) {
   list.sort((a,b)=>Math.abs(a)-Math.abs(b))
-  lines.push(' {'+list.join(',')+'},')
+  // Three printable 6-bit digits encode the ordered pair and its fixed flag.
+  const packed=list.map(code=>{
+    const n=Math.abs(code), m=n>>9, f=n&511
+    const x=2*((m-1)*pals.length+f-1)+Number(code<0)
+    assert(x<262144)
+    return String.fromCharCode(35+(x>>12),35+((x>>6)&63),35+(x&63))
+  }).join('')
+  lines.push(' '+q(packed)+',')
+}
+lines.push('},children={')
+for(let m=1;m<=pals.length;m++) {
+  let row=''
+  for(let f=1;f<=pals.length;f++) {
+    const id=seen.get(m*512+f)||0
+    row+=String.fromCharCode(65+(id>>5),65+(id&31))
+  }
+  lines.push(' '+q(row)+',')
 }
 lines.push('}}','')
 const out=path.join(__dirname,'../PalBreedPlanner/Scripts/pb_data.lua')

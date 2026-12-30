@@ -115,7 +115,7 @@ E.replaceBox(s.editor,sample2)
 for _,v in ipairs(sample2) do s.owned[v.id]=v.sex end
 act("tab",3) act("editGoal")
 for _,id in ipairs(goal) do act("skill",id) end
-wait()
+assert(not s.job and not s.plan) tree('apply') wait()
 local t=s.plan
 assert(t.root.gen==2 and #t.steps==3 and t.focus==t.root)
 tree("node",2) assert(t.focus.n==1)
@@ -127,7 +127,7 @@ tree("node",2) tree("done")
 assert(not t.done[3] and t.done[2] and not t.done[1])
 act("tab",4) act("tab",3)
 assert(s.plan==t and s.plan.done[2])
-act("goalSlot",1) wait()
+act("goalSlot",1) assert(not s.job and not s.plan) tree("apply") wait()
 assert(s.plan~=t and #s.plan.goal==3)
 act("tab",2)
 s.m,s.f=id.foxmage,id.catmage
@@ -138,7 +138,7 @@ s=M.new()
 E.replaceBox(s.editor,sample)
 for _,v in ipairs(sample) do s.owned[v.id]=v.sex end
 s.editor.lists[3]=goal
-act("tab",3) assert(s.job)
+act("tab",3) tree("apply") assert(s.job)
 tree("stop") assert(not s.job and not s.plan)
 tree("retry") wait() verify(s.plan,sample,id.anubis,goal)
 print("PASS: step navigation, completion, dependent undo, manual entry, caching, interruption and retry")
@@ -165,14 +165,14 @@ s=M.new()
 E.replaceBox(s.editor,big)
 for _,v in ipairs(big) do s.owned[v.id]=3 end
 s.editor.lists[3]={a,b,c,d}
-act("tab",3) wait()
+act("tab",3) tree("apply") wait()
 local original=s.plan
-act("pick",id.catmage_fire) wait()
-act("pick",id.anubis)
+act("pick",id.catmage_fire) tree("apply") wait()
+act("pick",id.anubis) tree("apply")
 assert(not s.job and original==s.plan and s.plan)
 act("male",id.foxmage)
 assert(not s.plan and s.job)
 wait() assert(s.plan and s.plan~=original)
 act("reset") act("reset")
-assert(not s.plan and not s.job and s.problem and not next(s.donors))
+assert(not s.plan and not s.job and not s.confirmed and not s.donors)
 print("PASS: cache hit and invalidation after toggling ownership and reset")

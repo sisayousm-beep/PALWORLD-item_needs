@@ -1,3 +1,4 @@
+local Eggs=require("pb_eggs")
 local R=require("pb_route")
 local Tree={}
 
@@ -26,7 +27,8 @@ end
 
 function Tree.start(s)
     local goal=s.editor.lists[3]
-    local key=s.goal.."/"..table.concat(goal,",")
+    local sex,cake=s.routeSex,s.special
+    local key=table.concat({s.goal,sex,cake and 1 or 0,s.byEggs and 1 or 0,table.concat(goal,",")},"/")
     if not s.routeMemo or s.routeMemo.box~=s.editor.box then
         Tree.invalidate(s)
         s.routeMemo={box=s.editor.box,recent={},inputs={}}
@@ -46,7 +48,7 @@ function Tree.start(s)
         local mode=#goal==0 and 1 or 2
         local inputs=memo.inputs[mode]
         if not inputs then
-            inputs=R.inputs(s.editor,s.owned,s.manual)
+            inputs=R.inputs(s.editor,s.autoOwned or s.owned,s.manual)
             memo.inputs[mode]=inputs
         end
         if not s.donors then
@@ -57,7 +59,22 @@ function Tree.start(s)
             end
             s.donors=counts
         end
-        return R.solve(inputs,s.goal,goal,coroutine.yield)
+        -- Cake and priority affect pricing, not reachability. Rebuild just
+        -- the small result tree so checklist state never leaks across modes.
+        local seedKey=s.goal.."/"..sex.."/"..table.concat(goal,",")
+        local plan,msg
+        if memo.seedKey==seedKey then
+            plan=R.finish(memo.seed,goal,sex)
+        else
+            plan,msg=R.solve(inputs,s.goal,goal,coroutine.yield,sex)
+            if not plan then return nil,msg end
+            memo.seedKey,memo.seed=seedKey,plan.root
+        end
+        Eggs.score(plan,cake)
+        local minGen,baseline=plan.root.gen,plan.eggs
+        if s.byEggs then plan=Eggs.improve(plan,inputs,goal,sex,cake,coroutine.yield) end
+        plan.minGen,plan.baseline=minGen,baseline
+        return plan
     end)
     if not s.scan then Tree.resume(s) end
 end
@@ -76,11 +93,6 @@ end
 
 function Tree.act(s,action,value)
     local t=s.plan
-    if action=="stop" then
-        s.job=nil
-        s.problem="경로 검색을 중단했습니다."
-        return
-    end
     if not t then return end
     local cur=t.focus
     t.inspect=nil
@@ -115,7 +127,7 @@ function Tree.register(s)
     local sex=e.focus
     local id=sex==1 and e.pair.m or e.pair.f
     if sex==3 or not id then s.note="등록할 수컷 또는 암컷 행을 먼저 선택하세요." return end
-    if e.selected[sex] then s.note="상자에서 읽은 개체는 이미 경로에 포함됩니다." return end
+    if e.selected[sex] then s.note="자동 조회한 개체는 이미 경로에 포함됩니다." return end
     local skills={table.unpack(e.lists[sex])}
     table.sort(skills)
     local key=id.."/"..sex.."/"..table.concat(skills,",")

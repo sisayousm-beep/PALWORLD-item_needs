@@ -27,6 +27,18 @@ function T.union(a,b)
     return out,seen
 end
 
+-- Inputs are unique per individual and capped at four; no hash tables
+-- are needed when an estimate only needs the size of the union.
+function T.poolSize(a,b)
+    local n=#a+#b
+    for i=1,#a do
+        for j=1,#b do
+            if a[i]==b[j] then n=n-1 break end
+        end
+    end
+    return n
+end
+
 local roll={.4,.3,.2,.1}
 local function choose(n,k)
     if k<0 or k>n then return 0 end
@@ -36,7 +48,7 @@ local function choose(n,k)
 end
 
 -- Direct inheritance only. Subsets of a given size are equally likely.
-function T.direct(n,wanted,cake)
+local function direct(n,wanted,cake)
     if wanted>n then return 0 end
     local function chance(k)
         k=math.min(k,n)
@@ -47,6 +59,26 @@ function T.direct(n,wanted,cake)
     for i,w in ipairs(roll) do p=p+w*chance(i) end
     return p
 end
+
+-- At most eight distinct parental traits and four child slots. Build the
+-- small probability table once instead of enumerating subsets per route.
+local odds,exact={},{}
+for n=0,8 do
+    for k=0,4 do
+        local index=n*5+k
+        odds[index]=direct(n,k,false)
+        odds[45+index]=direct(n,k,true)
+        if k>n or (k==0 and n>0) then exact[index]=0
+        elseif k==4 then exact[index]=odds[index]
+        else
+            local rate=k==n and odds[index] or roll[k]/choose(n,k)
+            exact[index]=rate*roll[1]
+        end
+    end
+end
+function T.direct(n,k,cake) return odds[n*5+k+(cake and 45 or 0)] end
+-- Ordinary cake only: inherit exactly the required traits, with no random additions.
+function T.exact(n,k) return exact[n*5+k] end
 
 -- Bins 1..4 represent ordinary, high-rank, mutation and inherited-only skills.
 -- Bins 5..8 are the same pools restricted to requested skills. Grouping keeps

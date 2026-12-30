@@ -20,6 +20,9 @@ local function setGoal(s,id)
     end
     s.ready,s.locked,s.choosing=false,nil,false
 end
+local function targetKey(s)
+    return s.goal.."/"..table.concat(s.editor.lists[3],",")
+end
 local function refresh(s)
     s.job,s.problem,s.rows=nil,nil,{}
     if s.tab==1 then
@@ -39,7 +42,10 @@ local function refresh(s)
             if #s.rows==0 then s.problem="보유한 암컷이 없습니다. 왼쪽에서 암컷을 표시하세요." end
         end
     elseif s.tab==3 then
-        Tree.start(s)
+        if s.confirmed~=targetKey(s) then
+            s.confirmed,s.plan=nil,nil
+            if s.scan and s.scan.forGoal then s.scan=nil end
+        elseif not s.scan then Tree.start(s) end
     end
     navigate(s,1)
     if s.tab==2 then
@@ -48,7 +54,7 @@ local function refresh(s)
 end
 
 function M.new()
-    local s={manual={},editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
+    local s={routeSex=0,byEggs=true,special=false,manual={},editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
         owned={},history={},query="",only=false,listPage=1,ready=false}
     search(s)
     refresh(s)
@@ -100,7 +106,33 @@ function M.act(s,a,v,player)
         refresh(s)
         return
     elseif s.tab==3 and a=="tree" then
-        if v[1]=="retry" then refresh(s) else Tree.act(s,v[1],v[2]) end
+        local op=v[1]
+        if op=="apply" or op=="retry" then
+            s.confirmed=targetKey(s)
+            s.job,s.plan=nil,nil
+            if player then
+                s.scan=nil
+                M.act(s,"scan",nil,player)
+                if s.scan then
+                    s.scan.forGoal=true
+                    s.problem=nil
+                    return
+                end
+                -- Keep explicitly registered parents, never reuse a stale box.
+                s.owned,s.autoOwned,s.profiles={},{},nil
+                Tree.invalidate(s)
+                E.replaceBox(s.editor,{})
+                search(s)
+                s.note="보유 팰을 읽지 못해 직접 등록한 부모만 사용합니다."
+            end
+        elseif op=="stop" then
+            s.scan,s.job,s.confirmed=nil,nil,nil
+            s.note="조회와 계산을 중단했습니다."
+        elseif op=="sex" then s.routeSex=(s.routeSex+1)%3
+        elseif op=="cake" then s.special=not s.special
+        elseif op=="priority" then s.byEggs=not s.byEggs
+        else Tree.act(s,op,v[2]) return end
+        refresh(s)
         return
     elseif s.tab==4 and a=="register" then Tree.register(s) return
     elseif (s.tab==4 or s.treeEdit) and a~="tab" and a~="scan" then
@@ -134,9 +166,6 @@ function M.act(s,a,v,player)
         elseif s.tab==4 then s.editor.job=nil end
         if (v==4)~=(editing==true) then switchList(s,v==4) end
         s.treeEdit=false
-        if v==3 and player and not s.scanned and #s.manual==0 and not s.scan then
-            M.act(s,"scan",nil,player)
-        end
         if v==2 and s.tab~=2 then
             local r=M.current(s)
             if r.m then s.m,s.f=r.m,r.f end
@@ -153,6 +182,10 @@ function M.act(s,a,v,player)
             if s.side==1 then s.m,s.side=v,2 else s.f,s.side=v,1 end
         else setGoal(s,v) end
     elseif a=="male" or a=="female" then
+        if s.tab==3 and player then
+            s.note="목표를 설정하면 실제 보유한 팰의 성별과 패시브를 자동으로 읽습니다."
+            return
+        end
         local sex=a=="male" and 1 or 2
         local mask=(s.owned[v] or 0)~sex
         Tree.invalidate(s)
@@ -178,14 +211,16 @@ function M.act(s,a,v,player)
     elseif a=="reset" then
         if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시와 수동 등록을 지웁니다" return end
         s.owned,s.only,s.ready,s.scan={},false,false,nil
-        s.manual={}
+        s.manual,s.confirmed,s.autoOwned,s.profiles={},nil,nil,nil
         Tree.invalidate(s)
         E.replaceBox(s.editor,{})
         search(s)
     elseif a=="scan" then
-        if s.scan then s.scan=nil s.note="상자 읽기를 취소했습니다" return end
-        s.scanned=true
-        local ok,scan=pcall(Live.start,player)
+        if s.scan then
+            if s.scan.forGoal then s.confirmed=nil end
+            s.scan=nil s.note="보유 팰 조회를 취소했습니다" return
+        end
+        local ok,scan=pcall(Live.start,player,s.profiles)
         if ok then s.scan=scan s.editor.job=nil else s.note="상자를 읽을 수 없습니다. 직접 입력하세요." end
         return
     else return end
@@ -198,19 +233,33 @@ function M.tick(s,player)
         local ok,done=pcall(Live.advance,player,scan)
         if not ok or done then
             s.scan=nil
-            if ok and scan.count>0 then
+            if ok and (scan.count>0 or scan.skipped==0) then
+                if scan.forGoal then s.owned={} end
                 for id,mask in pairs(scan.found) do s.owned[id]=(s.owned[id] or 0)|mask end
-                Tree.invalidate(s)
-                E.replaceBox(s.editor,scan.profiles)
-                s.note="상자 "..scan.count.."마리 확인   ·   패시브 확인 "..#scan.profiles.."마리   ·   미확인 칸 "..scan.skipped
+                local unchanged=scan.previous and #scan.previous==#scan.profiles and s.autoOwned
+                if unchanged then
+                    for id in ipairs(C.pals) do
+                        if scan.found[id]~=s.autoOwned[id] then unchanged=false break end
+                    end
+                end
+                if not unchanged then
+                    s.autoOwned,s.profiles=scan.found,scan.profiles
+                    Tree.invalidate(s)
+                    E.replaceBox(s.editor,scan.profiles)
+                end
+                local p=scan.places
+                s.note=("%d마리 확인  ·  상자 %d  파티 %d  거점 %d  기타 %d  ·  패시브 미확인 %d  누락 칸 %d")
+                    :format(scan.count,p["상자"] or 0,p["파티"] or 0,p["거점"] or 0,p["기타"] or 0,scan.count-#scan.profiles,scan.skipped)
                 search(s)
                 refresh(s)
-            elseif ok and scan.skipped==0 then
-                E.replaceBox(s.editor,{})
+            elseif scan.forGoal then
+                s.owned,s.autoOwned,s.profiles={},{},nil
                 Tree.invalidate(s)
-                s.note="상자가 비어 있습니다. 패시브 유전 탭에서 부모를 직접 등록할 수 있습니다."
+                E.replaceBox(s.editor,{})
+                s.note="자동 조회 실패. 직접 등록된 부모만 사용합니다."
+                search(s)
                 refresh(s)
-            else s.note="상자 조회 실패. 이전 정보가 유지됩니다." end
+            else s.note="조회 실패. 이전 정보가 유지됩니다." end
             return true
         end
         if scan.next-(scan.reported or 0)>=120 then

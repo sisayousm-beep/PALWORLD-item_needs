@@ -269,7 +269,7 @@ local function tooltip(key,skill)
 end
 
 function Panel.scanProgress(s)
-    put("scan",s.scan and ("중단   "..math.floor(100*s.scan.next/s.scan.total).."%") or "팰 상자에서 추가")
+    put("scan",s.scan and ("중단   "..math.floor(100*s.scan.next/s.scan.total).."%") or (s.tab==3 and "보유 팰 확인" or "팰 상자에서 추가"))
 end
 
 local function updateList(s,current)
@@ -318,7 +318,7 @@ local function updateList(s,current)
     end
     Panel.scanProgress(s)
     put("reset",editing and rows[e.focus].." 비우기" or s.confirm and "지우기 확인" or "표시 지우기")
-    put("help1",editing and "목록에서 추가하고 슬롯을 눌러 빼세요" or "수 · 암 버튼으로 보유 성별을 표시하세요","muted")
+    put("help1",s.tab==3 and not editing and "목표 설정 시 보유 팰을 자동 확인합니다" or editing and "목록에서 추가하고 슬롯을 눌러 빼세요" or "수 · 암 버튼으로 보유 성별을 표시하세요","muted")
     put("help2",editing and "효과는 마우스를 올려 확인하세요" or "표시는 현재 게임 세션에만 유지됩니다","muted")
 end
 
@@ -345,7 +345,7 @@ local function updatePair(s,r)
         if s.tab==4 then
             local selectedPal=s.editor.selected[sex]
             local group=s.editor.box[sex][id]
-            title=title.."   ·   "..(selectedPal and "상자 "..selectedPal.slot.."번" or "직접 입력")
+            title=title.."   ·   "..(selectedPal and Live.location(selectedPal) or "직접 입력")
             if group then title=title.."   ("..(selectedPal and selectedPal.index or 0).."/"..#group..")" end
         elseif selected then title=title.." 선택 중"
         elseif id and C.has(s.owned,id,sex) then title=title.."   ·   보유" end

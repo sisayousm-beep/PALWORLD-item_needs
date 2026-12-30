@@ -28,7 +28,7 @@ function R.inputs(editor,owned,manual)
     return out
 end
 
-local function finish(last,goal)
+local function finish(last,goal,targetSex)
     local plan={steps={},goal={table.unpack(goal)},done={}}
     local built={{},{},[0]={}}
     local function visit(state,sex)
@@ -38,16 +38,18 @@ local function finish(last,goal)
         local node={id=state.id,sex=sex,gen=state.gen,mask=state.mask,need=0,skills={}}
         built[sex][state]=node
         if source then
+            node.source=source
             node.slot,node.manual,node.skills=source.slot,source.manual,source.skills
         else
             node.a=visit(state.a,1)
             node.b=visit(state.b,2)
+            node.gen=1+math.max(node.a.gen,node.b.gen)
             node.n=#plan.steps+1
             plan.steps[node.n]=node
         end
         return node
     end
-    plan.root=visit(last,0)
+    plan.root=visit(last,targetSex or 0)
     -- Trace each trait back along one branch. A shared intermediate can
     -- serve multiple steps; accumulate its requirements before estimating.
     for i,id in ipairs(goal) do
@@ -65,15 +67,16 @@ local function finish(last,goal)
         end
     end
     for _,node in ipairs(plan.steps) do
-        local pool=T.union(node.a.skills,node.b.skills)
+        local pool=T.poolSize(node.a.skills,node.b.skills)
         local male=C.pals[node.id].male/100
         local rate=node.sex==0 and 1 or node.sex==1 and male or 1-male
         local size=#node.skills
-        node.normal=T.direct(#pool,size,false)*rate
-        node.special=T.direct(#pool,size,true)*rate
+        node.pool,node.rate=pool,rate
+        node.normal=T.direct(pool,size,false)*rate
+        node.special=T.direct(pool,size,true)*rate
         local extra=(node.a.n and 4-#node.a.skills or 0)+(node.b.n and 4-#node.b.skills or 0)
-        node.lowNormal=T.direct(#pool+extra,size,false)*rate
-        node.lowSpecial=T.direct(#pool+extra,size,true)*rate
+        node.lowNormal=T.direct(pool+extra,size,false)*rate
+        node.lowSpecial=T.direct(pool+extra,size,true)*rate
     end
     plan.focus=plan.root
     return plan
@@ -163,7 +166,8 @@ local function fastSecond(parents,target,full,spend)
     return result
 end
 
-function R.solve(profiles,target,goal,yieldWork)
+R.finish=finish
+function R.solve(profiles,target,goal,yieldWork,targetSex)
     local full=(1<<#goal)-1
     local bits,available={},0
     for i,id in ipairs(goal) do bits[id]=1<<(i-1) end
@@ -186,7 +190,7 @@ function R.solve(profiles,target,goal,yieldWork)
         local old=group and group[mask]
         if not old or extra<old.extra then
             local state={id=p.id,mask=mask,source=p,gen=0,cost=0,extra=extra}
-            if p.id==target and mask==full and better(state,already) then already=state end
+            if p.id==target and (not targetSex or targetSex==0 or targetSex==p.sex) and mask==full and better(state,already) then already=state end
             if not C.pals[p.id].blocked then
                 available=available|mask
                 add(p.sex,state)
@@ -196,7 +200,7 @@ function R.solve(profiles,target,goal,yieldWork)
     end
     if already then return finish(already,goal) end
     if C.pals[target].blocked then return nil,"일반 교배로 얻을 수 없는 팰입니다." end
-    if #profiles==0 then return nil,"팰 상자에서 추가를 누르거나 패시브 유전 탭에서 부모를 등록하세요." end
+    if #profiles==0 then return nil,"보유 팰을 확인하거나 패시브 유전 탭에서 부모를 직접 등록하세요." end
     if available~=full then
         local names={}
         for i,id in ipairs(goal) do
@@ -245,11 +249,11 @@ function R.solve(profiles,target,goal,yieldWork)
             end
         end
         C.eachPair(target,check)
-        if best then return finish(best,goal) end
+        if best then return finish(best,goal,targetSex) end
 
         if gen==1 and #profiles>=64 then
             local second=fastSecond(parents,target,full,spend)
-            if second then return finish(second,goal) end
+            if second then return finish(second,goal,targetSex) end
         end
         local active={{},{}}
         local newFemales={}
