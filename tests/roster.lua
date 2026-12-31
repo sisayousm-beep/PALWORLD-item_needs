@@ -33,7 +33,11 @@ function FindAllOf(name)
     if name=="PalBaseCampWorkerDirector" then return {{CharacterContainer=camp}} end
     if name=="PalIndividualCharacterContainer" then return {party,camp,extra} end
 end
-local s=M.new()
+local files=require("pb_files")
+local saved
+files.write=function(_,content) saved=content return true end
+files.read=function(_,decode) if saved then return decode(saved) end end
+local s=M.new(true)
 local function act(k,v) M.act(s,k,v,player) end
 local function run()
     local ticks=0
@@ -71,3 +75,27 @@ player.GetPalPlayerState=function() error("disconnected") end
 act("tree",{"apply"}) run()
 assert(not s.plan and not s.profiles and not next(s.editor.box[1]))
 print("PASS: explicit goal, fresh roster, owner filtering, duplicate IDs, party, camp, other storage, stale scan cancellation")
+-- A saved checklist is valid only for the same route after a fresh scan.
+player.GetPalPlayerState=function() return state end
+extra.SlotArray[1]=slot(5,"VolcanicMonster_Ice",2,"CraftSpeed_up3")
+s=M.new(true)
+act("editGoal")
+act("reset")
+for _,key in ipairs({"Legend","Rare","CraftSpeed_up2","CraftSpeed_up3"}) do
+    act("skill",T.ids[key:lower()])
+end
+act("tree",{"apply"}) run()
+act("tree",{"todo"}) act("tree",{"done"})
+assert(s.plan.done[1])
+s=M.new(true)
+local before=calls
+run()
+assert(calls==before and not s.plan and not s.profiles and not next(s.owned))
+act("tree",{"apply"}) run()
+assert(calls==before+1 and s.plan.done[1])
+s=M.new(true)
+storage.SlotNumInPage=2
+storage.GetSlotBySlotIndex=function(_,i) if i==1 then return a end end
+act("tree",{"apply"}) run()
+assert(s.plan and not next(s.plan.done))
+print("PASS: same roster restores progress, moved donor invalidates progress")

@@ -1,5 +1,6 @@
 local Eggs=require("pb_eggs")
 local R=require("pb_route")
+local Store=require("pb_store")
 local Tree={}
 
 function Tree.invalidate(s)
@@ -17,6 +18,7 @@ function Tree.resume(s)
     else
         s.plan,s.problem,s.job=plan,msg,nil
         if plan then
+            Store.restoreSteps(s)
             local recent=s.routeMemo.recent
             table.insert(recent,1,{key=s.planKey,plan=plan})
             recent[7]=nil

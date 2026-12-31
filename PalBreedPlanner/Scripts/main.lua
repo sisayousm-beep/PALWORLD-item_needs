@@ -18,8 +18,8 @@ local function toggle()
     if not p then log("Enter a world before pressing F10") return end
     if p.bShowMouseCursor then log("Close the other menu before pressing F10") return end
     local address=p:GetAddress()
-    if not state or owner~=address then state,owner=M.new(),address end
-    state.note,state.confirm=nil,false
+    if not state or owner~=address then state,owner=M.new(true),address
+    else state.note,state.confirm=nil,false end
     player=p
     Panel.open(state,p)
     mode="open"
@@ -67,4 +67,4 @@ else
         return false
     end)
 end
-log("0.4.0 loaded. F10 calculator / Esc close")
+log("0.4.1 loaded. F10 calculator / Esc close")

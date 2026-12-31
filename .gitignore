@@ -1,0 +1,3 @@
+# Per-installation planner state, backups and temporary writes
+/PalCraftPlanner/planner-*.txt*
+/PalBreedPlanner/breeding.txt*

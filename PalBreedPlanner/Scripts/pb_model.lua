@@ -1,3 +1,4 @@
+local Store=require("pb_store")
 local Tree=require("pb_tree")
 local E=require("pb_editor")
 local C,Live=require("pb_calc"),require("pb_live")
@@ -53,11 +54,21 @@ local function refresh(s)
     end
 end
 
-function M.new()
+function M.new(persist)
     local s={routeSex=0,byEggs=true,special=false,manual={},editor=E.new(),tab=1,goal=C.ids.anubis,m=C.ids.foxmage,f=C.ids.catmage,side=1,
-        owned={},history={},query="",only=false,listPage=1,ready=false}
+        persist=persist,marks={},checklists={},owned={},history={},query="",only=false,listPage=1,ready=false}
+    local saved=persist and Store.load(s)
+    if s.tab==4 then
+        s.savedQuery,s.savedPage="",1
+        E.enter(s.editor,s.editor.pair)
+    end
     search(s)
     refresh(s)
+    if saved and s.tab==1 and saved.rowM then
+        for i,r in ipairs(s.rows) do
+            if r.m==saved.rowM and r.f==saved.rowF then navigate(s,i) break end
+        end
+    end
     return s
 end
 
@@ -81,7 +92,7 @@ local function switchList(s,editing)
     end
 end
 
-function M.act(s,a,v,player)
+local function dispatch(s,a,v,player)
     local confirm=s.confirm
     s.confirm,s.note=false,nil
     if a=="search" then
@@ -190,6 +201,9 @@ function M.act(s,a,v,player)
         local mask=(s.owned[v] or 0)~sex
         Tree.invalidate(s)
         s.owned[v]=mask>0 and mask or nil
+        local mark=(s.marks[v] or 0)&(~sex)
+        mark=mark|(mask&sex)
+        s.marks[v]=mark>0 and mark or nil
         search(s)
     elseif a=="parent" then
         if s.tab==2 then s.side=v return end
@@ -211,6 +225,7 @@ function M.act(s,a,v,player)
     elseif a=="reset" then
         if not confirm then s.confirm=true s.note="한 번 더 누르면 보유 표시와 수동 등록을 지웁니다" return end
         s.owned,s.only,s.ready,s.scan={},false,false,nil
+        s.marks,s.checklists={},{}
         s.manual,s.confirmed,s.autoOwned,s.profiles={},nil,nil,nil
         Tree.invalidate(s)
         E.replaceBox(s.editor,{})
@@ -225,6 +240,18 @@ function M.act(s,a,v,player)
         return
     else return end
     refresh(s)
+end
+
+local transient={search=true,list=true,page=true,scan=true,editGoal=true}
+function M.act(s,a,v,player)
+    dispatch(s,a,v,player)
+    if not s.persist or transient[a] then return end
+    if a=="tree" then
+        local op=v[1]
+        if op=="done" then Store.record(s)
+        elseif op~="sex" and op~="cake" and op~="priority" and op~="apply" then return end
+    end
+    Store.save(s)
 end
 
 function M.tick(s,player)
@@ -268,7 +295,11 @@ function M.tick(s,player)
         end
         return
     end
-    if s.tab==4 and s.editor.job then return E.tick(s) end
+    if s.tab==4 and s.editor.job then
+        local changed=E.tick(s)
+        if changed and s.persist then Store.save(s) end
+        return changed
+    end
     if s.job then return Tree.resume(s) end
 end
 return M

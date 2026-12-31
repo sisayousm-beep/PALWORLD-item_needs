@@ -26,23 +26,44 @@ function M.search(s,query,group)
     selectAt(s,1)
 end
 
-local function jump(s,id)
-    M.search(s,"",0)
+local function jump(s,id,group)
+    M.search(s,"",group or 0)
     for i,v in ipairs(s.matches) do
         if id == v then selectAt(s,i) return end
     end
+    if group and group~=0 then jump(s,id) end
 end
 
 function M.new(data)
-    local goals,routes = Store.load(data,0)
+    local goals,routes,saved = Store.load(data,0)
     local s = { data=data, terms={},trail={},goals=goals or {}, routes=goals and routes or {}, tab=1,
         combined=goals and next(goals) ~= nil, filter=false, mode=1, slot=1, message="", manual={}, page=1 }
     if not goals and routes ~= T("빈 슬롯", "Empty slot") then s.message=routes end
     M.search(s,"",1)
     s.folded={}
+    local prefs=saved and saved.prefs
+    if saved then
+        s.manual,s.pending=saved.manual,saved.pending
+        if saved.recovered then s.message=T("백업에서 복원했습니다", "Recovered from backup") end
+        if #s.pending>0 then
+            s.message=T("미확인 제작법 보관 중 · 다시 열면 재시도", "Missing recipes kept · reopen to retry")
+        end
+    end
     if s.combined then
         s.focus,s.tab=Plan.keys(goals)[1],3
         jump(s,s.focus)
+    end
+    if prefs then
+        s.mode,s.slot,s.filter,s.tab=prefs.mode,prefs.slot,prefs.filter,prefs.tab
+        s.pinned=prefs.pinned
+        if s.goals[prefs.focus] then s.focus=prefs.focus end
+        if data.recipes[prefs.id] then
+            jump(s,prefs.id,data.groups[prefs.group] and prefs.group or 0)
+            s.qty,s.combined=prefs.qty,prefs.combined and next(s.goals)~=nil
+        elseif s.focus then jump(s,s.focus) end
+    end
+    if saved then
+        print(("[PalCraftPlanner] Restored %d goals, %d pending records\n"):format(#Plan.keys(s.goals),#s.pending))
     end
     return s
 end
@@ -105,10 +126,6 @@ function M.sync(s,player,force,hud)
     return true
 end
 
-local function save(s)
-    if not Store.save(0,s.goals,s.routes) then s.message=T("자동 저장 실패 · 폴더 권한 확인", "Autosave failed · check write access") end
-end
-
 local function changeRoute(s,id)
     local routes = s.routes
     local previous = routes[id]
@@ -129,18 +146,18 @@ local function changeRoute(s,id)
         s.message=T("순환 경로라서 변경할 수 없습니다", "That route would create a loop")
     else
         s.message=s.data.names[id].." · "..(routes[id] and s.data.names[routes[id]]..T(" 제작", " recipe") or T("직접 수집", "Gather"))
-        save(s)
     end
 end
 
-function M.act(s,a,value)
+local function dispatch(s,a,value)
     if a=="add" or a=="remove" or a=="edit" or a=="scope" or a=="cycleGoal" or a=="showTree" or a=="load" or a=="bench" then
         s.trail,s.folded={},{}
     end
     local count = #s.matches
     local was = s.confirm
     s.message, s.confirm = "",nil
-    if a=="search" then M.search(s,value,0)
+    if a=="pin" then s.pinned=value
+    elseif a=="search" then M.search(s,value,0)
     elseif a=="group" then M.search(s,"",(s.group+1)%(#s.data.groups+1))
     elseif a=="pick" and s.matches[value] then selectAt(s,value)
     elseif a=="move" and count>0 then selectAt(s,(s.index-1+value)%count+1)
@@ -168,7 +185,6 @@ function M.act(s,a,value)
         end
         s.combined,s.page,s.focus,s.tab,s.folded=true,1,s.id,3,{}
         s.message=s.data.names[s.id].." × "..s.qty..(old and T(" 수정", " updated") or T(" 등록", " added"))
-        save(s)
     elseif a=="showTree" and s.goals[value] then
         s.combined,s.page,s.focus,s.tab,s.folded=true,1,value,3,{}
         jump(s,value)
@@ -191,7 +207,6 @@ function M.act(s,a,value)
         s.combined=next(s.goals)~=nil
         if s.focus==value then s.focus=Plan.keys(s.goals)[1] end
         s.message=T("목표에서 제외했습니다", "Goal removed")
-        save(s)
     elseif a=="scope" then
         if next(s.goals) then s.combined=not s.combined s.page=1
         else s.message=T("먼저 목표를 등록하세요", "Add a goal first") end
@@ -215,10 +230,10 @@ function M.act(s,a,value)
             local goals,routes = Store.load(s.data,s.slot)
             if not goals or not next(goals) then s.message=goals and T("빈 슬롯", "Empty slot") or routes return end
             s.goals,s.routes,s.combined,s.tab=goals,routes,true,3
+            s.pending={}
             s.focus,s.folded=Plan.keys(goals)[1],{}
             jump(s,s.focus)
             s.message=T("프리셋 불러오기 완료", "Preset loaded")
-            save(s)
         end
     elseif a=="bench" then
         local ok,id,n=pcall(Live.selected,s.data)
@@ -227,6 +242,20 @@ function M.act(s,a,value)
             s.qty,s.combined,s.tab=n,false,1
             s.message=T("제작대 선택을 가져왔습니다 · 수량 확인 후 등록", "Workbench selection imported · check quantity")
         else s.message=T("제작대에서 제작할 항목을 먼저 선택하세요", "Select a recipe at your workbench first") end
+    end
+end
+-- Never write during inventory polling, text search or tree navigation.
+local persistent={group=true,pin=true,pick=true,move=true,list=true,delta=true,quantity=true,maximum=true,add=true,
+    showTree=true,cycleGoal=true,edit=true,remove=true,scope=true,tab=true,filter=true,stock=true,
+    manual=true,zero=true,route=true,slot=true,load=true,bench=true}
+
+function M.act(s,a,value)
+    dispatch(s,a,value)
+    if persistent[a] and not s.confirm then
+        if not Store.save(0,s.goals,s.routes,s) then
+            s.message=T("자동 저장 실패 · 폴더 권한 확인", "Autosave failed · check write access")
+            s.saveFailed=true
+        else s.saveFailed=nil end
     end
 end
 return M

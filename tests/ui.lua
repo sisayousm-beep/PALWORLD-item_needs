@@ -91,7 +91,8 @@ function LoopInGameThreadWithDelay(ms,fn) assert(ms==25) poll=fn end
 Key={F5=5,F6=6,F7=7,F8=8,F9=9}
 local files={}
 local store=require("pcp_store")
-store.save=function(slot,g,r) files[slot]=store.encode(g,r) return true end
+store.save=function(slot,g,r,s) files[slot]=store.encode(g,r,s) return true end
+store.pinned=function() return false end
 store.load=function(data,slot) if files[slot] then return store.decode(data,files[slot]) end return nil,"빈 슬롯" end
 require("main")
 local function press(key,count) for _=1,count or 1 do binds[key]() end end
@@ -210,6 +211,8 @@ press(8)
 assert(not attached and not me.bShowMouseCursor and not next(guards))
 press(6)
 assert(attached)
+has("핸드건 탄약   × 40")
+click("목표 합산 1") click("제작 트리")
 has("목표 1 / 1")
 press(6)
 reject=true
@@ -249,4 +252,21 @@ for _=1,120 do poll() end
 assert(solves>0)
 press(6)
 assert(look==0 and input=="game" and not me.bShowMouseCursor and not next(guards))
+-- Simulate a fresh key registration after quitting while pinned.
+press(6) press(0x24)
+assert(attached.visibility==3 and files[0]:match("\t1\nEND\n$"))
+require("pcp_panel").close()
+store.pinned=function() return true end
+binds={}
+package.loaded.main=nil
+controllers[4]=nil
+require("main")
+for _=1,90 do poll() end
+assert(not attached and not next(guards))
+controllers[4]=me
+for _=1,80 do poll() end
+assert(attached and attached.visibility==3 and input=="game" and not me.bShowMouseCursor)
+press(0x24)
+assert(not attached and files[0]:match("\t0\nEND\n$"))
+print("PASS: HUD restore waits for a world and leaves player input alone")
 print("PASS: single Esc dispatch, key release, other guards, input, search, HUD, restoration, bench, cursor and mount recovery")

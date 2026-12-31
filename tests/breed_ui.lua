@@ -117,6 +117,10 @@ end
 function RegisterKeyBind(code,fn) assert(not binds[code]) binds[code]=fn end
 function ExecuteInGameThread(fn) fn() end
 function LoopInGameThreadWithDelay(delay,fn) assert(delay==25) poll=fn end
+-- Panel tests run outside the game folder. Persistence has its own disk tests.
+local files=require("pb_files")
+files.read=function() return nil end
+files.write=function() return true end
 require("main")
 local function advance(n) for _=1,n do poll() end end
 local function click(t)
